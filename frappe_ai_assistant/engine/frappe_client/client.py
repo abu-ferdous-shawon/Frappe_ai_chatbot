@@ -81,6 +81,8 @@ def _translate(exc: Exception) -> FrappeError:
     if isinstance(exc, FrappeError):
         return exc
     kind = type(exc).__name__
+    if kind not in _STATUS and kind not in VALIDATION_ERRORS:
+        log.exception("Frappe call failed (%s)", kind)
     status = _STATUS.get(kind)
     if status is None:
         status = 417 if kind in VALIDATION_ERRORS else 500
@@ -304,14 +306,17 @@ class FrappeClient:
     # ---------- metadata and files ----------
 
     def get_meta(self, doctype: str) -> list[dict[str, Any]]:
-        """The form's field list for a doctype and its child tables (what Desk itself loads)."""
+        """Field list for a doctype and its child tables, from Frappe's own meta."""
         frappe = _frappe()
         try:
-            from frappe.desk.form.load import getdoctype
-            frappe.response.pop("docs", None)
-            getdoctype(doctype)
-            docs = frappe.response.pop("docs", None) or []
-            return [d for d in _jsonable(docs) if isinstance(d, dict)]
+            if not self.ignore_permissions and not frappe.has_permission(doctype, "read"):
+                raise frappe.PermissionError(doctype)
+            meta = frappe.get_meta(doctype)
+            metas = [meta]
+            for row in meta.get_table_fields():
+                if row.options and all(m.name != row.options for m in metas):
+                    metas.append(frappe.get_meta(row.options))
+            return [d for d in _jsonable([m.as_dict() for m in metas]) if isinstance(d, dict)]
         except Exception as exc:
             raise _translate(exc) from None
 

@@ -5,7 +5,6 @@ build-backend = "flit_core.buildapi"
 [project]
 name = "frappe_ai_assistant"
 authors = [{ name = "Starkology", email = "shawon@gmail.com" }]
-description = "Permission-aware AI chat assistant for Frappe, ERPNext and HRMS"
 readme = "README.md"
 requires-python = ">=3.10"
 dynamic = ["version", "description"]
