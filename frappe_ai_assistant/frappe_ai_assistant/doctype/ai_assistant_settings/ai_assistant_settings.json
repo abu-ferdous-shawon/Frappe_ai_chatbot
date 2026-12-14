@@ -1,0 +1,212 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sb_general",
+  "enabled",
+  "enable_writes",
+  "write_doctypes",
+  "sb_llm",
+  "llm_provider",
+  "llm_model",
+  "gemini_api_key",
+  "cb_llm",
+  "groq_fallback_model",
+  "groq_api_key",
+  "sb_index",
+  "embedding_provider",
+  "embedding_model",
+  "knowledge_packs",
+  "cb_index",
+  "index_include_doctypes",
+  "index_exclude_doctypes",
+  "indexing_schedule",
+  "index_status",
+  "sb_hr",
+  "registry_profile",
+  "policy_language",
+  "hr_admin_employees",
+  "sb_limits",
+  "rate_limit_chat_per_minute"
+ ],
+ "fields": [
+  {
+   "fieldname": "sb_general",
+   "label": "General",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "enabled",
+   "label": "Enable AI Assistant",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Shows the chat widget in Desk for signed-in users."
+  },
+  {
+   "fieldname": "enable_writes",
+   "label": "Allow confirmed changes",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Lets the assistant propose create/update/submit/cancel/delete. Every change still needs the user to click Confirm and Frappe permissions still apply."
+  },
+  {
+   "fieldname": "write_doctypes",
+   "label": "Restrict changes to these DocTypes",
+   "fieldtype": "Small Text",
+   "description": "Comma separated. Empty means any DocType the user may change."
+  },
+  {
+   "fieldname": "sb_llm",
+   "label": "Language model",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "llm_provider",
+   "label": "Provider",
+   "fieldtype": "Select",
+   "options": "gemini",
+   "default": "gemini"
+  },
+  {
+   "fieldname": "llm_model",
+   "label": "Model",
+   "fieldtype": "Data",
+   "default": "gemini-2.5-flash"
+  },
+  {
+   "fieldname": "gemini_api_key",
+   "label": "Gemini API key",
+   "fieldtype": "Password"
+  },
+  {
+   "fieldname": "cb_llm",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "groq_fallback_model",
+   "label": "Groq fallback model (optional)",
+   "fieldtype": "Data"
+  },
+  {
+   "fieldname": "groq_api_key",
+   "label": "Groq API key (optional)",
+   "fieldtype": "Password"
+  },
+  {
+   "fieldname": "sb_index",
+   "label": "Metadata index (RAG)",
+   "fieldtype": "Section Break",
+   "description": "The assistant looks up which DocTypes and reports match a question using a small search index built from your site's metadata. Build it after installing and after adding custom apps."
+  },
+  {
+   "fieldname": "embedding_provider",
+   "label": "Embedding provider",
+   "fieldtype": "Select",
+   "options": "gemini",
+   "default": "gemini"
+  },
+  {
+   "fieldname": "embedding_model",
+   "label": "Embedding model",
+   "fieldtype": "Data",
+   "default": "gemini-embedding-001"
+  },
+  {
+   "fieldname": "knowledge_packs",
+   "label": "Knowledge packs",
+   "fieldtype": "Data",
+   "default": "erpnext_core,hrms_core",
+   "description": "Comma separated pack names. Remove hrms_core if HRMS is not installed."
+  },
+  {
+   "fieldname": "cb_index",
+   "label": "",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "index_include_doctypes",
+   "label": "Only index these DocTypes",
+   "fieldtype": "Small Text"
+  },
+  {
+   "fieldname": "index_exclude_doctypes",
+   "label": "Never index these DocTypes",
+   "fieldtype": "Small Text"
+  },
+  {
+   "fieldname": "indexing_schedule",
+   "label": "Refresh index",
+   "fieldtype": "Select",
+   "options": "Manual\nDaily\nWeekly",
+   "default": "Daily"
+  },
+  {
+   "fieldname": "index_status",
+   "label": "Index status",
+   "fieldtype": "HTML"
+  },
+  {
+   "fieldname": "sb_hr",
+   "label": "HR and policies",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "registry_profile",
+   "label": "Record profile",
+   "fieldtype": "Data",
+   "default": "frappe_hrms_v16",
+   "description": "Describes HR record types (leave, attendance, payroll...). Used only when HRMS data exists."
+  },
+  {
+   "fieldname": "policy_language",
+   "label": "Policy document language",
+   "fieldtype": "Data",
+   "default": "English",
+   "description": "Put policy PDF/DOCX/TXT files in <site>/private/ai_assistant/policies."
+  },
+  {
+   "fieldname": "hr_admin_employees",
+   "label": "Extra HR admin employee IDs",
+   "fieldtype": "Small Text",
+   "description": "Comma separated. Role-based HR access comes from Frappe roles."
+  },
+  {
+   "fieldname": "sb_limits",
+   "label": "Limits",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "rate_limit_chat_per_minute",
+   "label": "Messages per user per minute",
+   "fieldtype": "Int",
+   "default": "20"
+  }
+ ],
+ "issingle": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-13 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Frappe AI Assistant",
+ "name": "AI Assistant Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
