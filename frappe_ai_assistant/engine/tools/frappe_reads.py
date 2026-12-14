@@ -5,7 +5,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from frappe_ai_assistant.engine.agent.retriever import ReadContext, require_read_context, schema_view
-from frappe_ai_assistant.engine.auth.security import ToolInputError, UserContext
+from frappe_ai_assistant.engine.auth.security import (
+    AccessDenied, ToolInputError, UserContext, attendance_filters, is_hr_admin, require_access,
+)
 from frappe_ai_assistant.engine.core.masking import is_confidential
 from frappe_ai_assistant.engine.frappe_client.client import ORDER_FIELD
 from frappe_ai_assistant.engine.indexer.alias_resolver import normalize
@@ -121,7 +123,7 @@ def query_records(ctx: UserContext, args: RecordQuery) -> dict:
     schema = _schema(context, args.doctype)
     _fields(schema, args.fields)
     rows = context.client.get_list(
-        args.doctype, args.fields, filters=_filters(schema, args.filters),
+        args.doctype, args.fields, filters=_filters(schema, args.filters) + attendance_filters(ctx, args.doctype),
         or_filters=_filters(schema, args.or_filters),
         order_by=_order(schema, args.order_by), limit=args.limit + 1, start=args.start,
     )
@@ -142,6 +144,11 @@ def get_record_detail(ctx: UserContext, args: Detail) -> dict:
     doc = context.client.get_doc(args.doctype, args.name)
     if not doc:
         raise ToolInputError("Frappe returned no record for that ID.")
+    if args.doctype == "Attendance" and not is_hr_admin(ctx):
+        employee = doc.get("employee")
+        if not employee:
+            raise AccessDenied("The employee on this attendance record could not be verified.")
+        require_access(ctx, employee)
     allowed = set(schema["detail_fields"])
     result = {key: value for key, value in doc.items() if key in allowed}
     if schema["child_tables"]:
@@ -164,7 +171,7 @@ def aggregate_records(ctx: UserContext, args: Aggregate) -> dict:
         raise ToolInputError("Sum and average require a numeric field.")
     rows = context.client.get_aggregate(
         args.doctype, args.aggregate_fn, args.aggregate_field, group_by=args.group_by,
-        filters=_filters(schema, args.filters), limit=MAX_ROWS + 1,
+        filters=_filters(schema, args.filters) + attendance_filters(ctx, args.doctype), limit=MAX_ROWS + 1,
     )
     # Keep sensitive aggregates under the source field name so the masking vault handles them.
     key = "count" if args.aggregate_fn == "count" else args.aggregate_field
@@ -191,6 +198,8 @@ def run_frappe_report(ctx: UserContext, args: Report) -> dict:
     report = context.reports.get(args.report_name)
     if report is None:
         raise ToolInputError("Choose a report exactly as shown in the verified reports.")
+    if report.get("ref_doctype") == "Attendance" and not is_hr_admin(ctx):
+        raise AccessDenied("This Frappe report cannot be restricted to you and your direct reports.")
     fields = {field["fieldname"]: field for field in report["filters"]}
     if any(key not in fields or current_policy().blocked(key) for key in args.filters):
         raise ToolInputError("Use only the available report filters.")

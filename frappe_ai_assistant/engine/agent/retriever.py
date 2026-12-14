@@ -22,6 +22,7 @@ _READ_TARGET = re.compile(
     r"^(?:please )?(?:list|show(?: me)?|find|search(?: for)?|get|see|display|view) "
     r"(?:(?:the|my|all|draft|submitted|recent|latest|first|last|\d+) )*"
 )
+_NAMED_PROFILE = re.compile(r"^(?:please )?(?:show(?: me)?|view|display|get) (?:the )?(?:employee )?profile (?:of|for) \S")
 _MAX_FIELDS = 18
 _COMMON = ("status", "docstatus", "posting_date", "transaction_date", "attendance_date", "date", "company", "employee", "reports_to", "employee_name")
 _REPORT_WORDS = re.compile(r"\b(report|register|sheet|analysis|summary|aging|ledger)\b", re.I)
@@ -186,6 +187,8 @@ def retrieve(site: SiteConfig, client: FrappeClient, user: UserContext, query: s
     explicit = [name for name in named_targets(terms, aliases)
                 if name not in _NON_QUERYABLE and name in manifest["schemas"]
                 and not manifest["schemas"][name]["istable"]]
+    if _NAMED_PROFILE.match(terms) and "Employee" in manifest["schemas"]:
+        explicit = list(dict.fromkeys(["Employee", *explicit]))
     report_exact = [name for name in manifest["reports"] if _matches(terms, normalize(name))]
     if not report_exact:
         intro = _READ_TARGET.match(terms)

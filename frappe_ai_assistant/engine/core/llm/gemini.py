@@ -91,8 +91,10 @@ class GeminiProvider(LLMProvider):
 
     def generate(self, system_prompt: str, messages: list[Message],
                  tools: list[dict] | None = None) -> LLMResponse:
+        model = self.model.removeprefix("models/")
         config = types.GenerateContentConfig(
-            system_instruction=system_prompt, temperature=0.2,
+            system_instruction=system_prompt,
+            temperature=None if model.startswith("gemini-3") else 0.2,
             tools=self._to_tools(tools) if tools else None,
         )
         contents = self._to_contents(messages)

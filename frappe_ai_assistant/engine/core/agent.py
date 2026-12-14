@@ -107,7 +107,9 @@ def run_agent(question: str, ctx: UserContext,
     # Phone numbers, emails and long ID numbers the person typed are masked too.
     # The conversation keeps the masked text, so they never reach the model later either.
     typed = vault.mask_typed(question)
-    messages = list(history or []) + [Message("user", typed, images=list(images or []))]
+    messages = list(history or [])
+    turn_start = len(messages)
+    messages.append(Message("user", typed, images=list(images or [])))
     tool_log: list[dict] = []
     files: list[dict] = []
     pictures: list[dict] = []
@@ -143,7 +145,7 @@ def run_agent(question: str, ctx: UserContext,
                 return AgentResult(fallback, messages, tool_log, vault, files, pictures)
         else:
             llm = llm or get_llm()
-            reply = llm.generate(system, messages, tools)
+            reply = llm.generate(system, messages[turn_start:], tools)
 
         if not reply.tool_calls:  # the model answered in words
             original_answer = reply.text.strip()

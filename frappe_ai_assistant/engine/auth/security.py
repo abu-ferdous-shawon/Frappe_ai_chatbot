@@ -91,6 +91,33 @@ def require_access(ctx: UserContext, employee_id: str | None) -> str:
     )
 
 
+def resolve_attendance_employee(ctx: UserContext, subject: str) -> str | None:
+    """Resolve an exact name or ID within the caller's attendance scope."""
+    own_id = require_employee(ctx)
+    wanted = norm(subject)
+    if wanted == norm(own_id):
+        return own_id
+    name_field = get_profile().employee.name_field
+    team = get_team(ctx)
+    for row in team:
+        if wanted == norm(row["name"]):
+            return row["name"]
+    matches = [row["name"] for row in team if wanted == norm(row.get(name_field) or "")]
+    if wanted == norm(ctx.display_name):
+        matches.append(own_id)
+    if len(matches) > 1:
+        raise ToolInputError("More than one employee in your attendance scope has that name. Provide the employee ID.")
+    return matches[0] if matches else None
+
+
+def attendance_filters(ctx: UserContext, doctype: str) -> list:
+    """Keep generic attendance queries within self and direct reports for non-HR users."""
+    if doctype != "Attendance" or is_hr_admin(ctx):
+        return []
+    own_id = require_employee(ctx)
+    return [["employee", "in", [own_id, *(row["name"] for row in get_team(ctx))]]]
+
+
 def has_role(ctx: UserContext, names) -> bool:
     """True if the person holds any of these roles (compared without case)."""
     wanted = {norm(n) for n in names}

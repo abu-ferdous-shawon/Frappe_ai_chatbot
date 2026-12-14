@@ -1,7 +1,8 @@
 """Route chat calls and add a permission-scoped read plan to the existing tool loop."""
+import calendar
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from frappe_ai_assistant.engine.agent.intent_router import localized, route_intent
@@ -10,7 +11,9 @@ from frappe_ai_assistant.engine.agent.query_rewriter import rewrite_query
 from frappe_ai_assistant.engine.agent.retriever import render_context, retrieve, use_read_context
 from frappe_ai_assistant.engine.agent.retry_handler import ReadRetry
 from frappe_ai_assistant.engine.auth.credentials import current_holder
-from frappe_ai_assistant.engine.auth.security import UserContext
+from frappe_ai_assistant.engine.auth.security import (
+    AccessDenied, ToolInputError, UserContext, is_hr_admin, resolve_attendance_employee,
+)
 from frappe_ai_assistant.engine.config import settings
 from frappe_ai_assistant.engine.core.agent import AgentResult, run_agent as run_tool_loop
 from frappe_ai_assistant.engine.core.llm.base import ImageData, LLMProvider, Message, ToolCall
@@ -29,10 +32,37 @@ _LEGACY_RECORD_TOOLS = frozenset({
 _POLICY_TOOLS = frozenset({"search_hr_policy", "calculate"})
 _DHAKA = ZoneInfo("Asia/Dhaka")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_ATTENDANCE_COMMAND = r"(?:please )?(?P<verb>show(?: me)?|list|get|download|export) "
+_ATTENDANCE_FORMAT = r"(?: as (?:an? )?(?P<format>csv|excel)(?: file)?)?"
+_NAMED_ATTENDANCE = re.compile(
+    _ATTENDANCE_COMMAND + r"(?P<subject>[^\r\n]{1,100}?)['’]s attendance"
+    r"(?P<period> (?:from|between|for|in|on) .+?)?"
+    + _ATTENDANCE_FORMAT,
+    re.IGNORECASE,
+)
+_ATTENDANCE_FOR_EMPLOYEE = re.compile(
+    _ATTENDANCE_COMMAND + r"(?:the )?attendance (?:for|of) (?P<subject>[^\r\n]{1,100}?)"
+    r"(?P<period> (?:from|between|for|in|on) .+?)?"
+    + _ATTENDANCE_FORMAT,
+    re.IGNORECASE,
+)
+_ATTENDANCE_MONTH = re.compile(r"(?:for|in) ([a-z]+) (\d{4})")
+_MONTH_NUMBERS = {name.casefold(): number for number, name in enumerate(calendar.month_name) if name}
 _OWN_ATTENDANCE = re.compile(
     r"(?:please )?(?:show(?: me)?|list|get) my attendance from \d{4}-\d{2}-\d{2} "
     r"(?:to|through) \d{4}-\d{2}-\d{2}"
     r"(?:,? includ(?:e|ing) late arrivals, early exits,? and (?:the )?daily status)?"
+)
+_OWN_ATTENDANCE_REQUESTS = re.compile(
+    r"(?:please )?(?:show(?: me)?|list|get) my attendance (?:regulari[sz]ation )?requests? "
+    r"from \d{4}-\d{2}-\d{2} (?:to|through) \d{4}-\d{2}-\d{2}"
+    r"(?:,? (?:and|with|includ(?:e|ing)) (?:their )?(?:requested )?dates and reasons?)?"
+)
+_OWN_LEAVE_BALANCE = re.compile(
+    r"(?:what(?: is|'s) my (?:[\w-]+ )?leave balance"
+    r"|(?:please )?(?:show(?: me)?|check|get) my (?:[\w-]+ )?leave balance"
+    r"|how (?:many|much) (?:[\w-]+ )?leave(?: days)? do i have (?:left|remaining)"
+    r"|আমার (?:[^\s]+ )?ছুটির কত দিন বাকি (?:আছে|রয়েছে))"
 )
 _OWN_LEAVE = re.compile(
     r"^(?:please )?(?:show|list) my (?:(approved|open|rejected|cancelled) )?leave applications?\b"
@@ -56,9 +86,11 @@ def _immediate(question: str, history: list[Message], vault: Vault, answer: str)
 
 def _hr_calls(question: str) -> tuple[ToolCall, ...]:
     """Bind self-service and role-scoped requests before generic schema retrieval."""
-    text = " ".join(question.casefold().strip(" !?.").split())
+    text = " ".join(question.casefold().strip(" !?.।").split())
     if _OWN_PHOTO.fullmatch(text):
         return (ToolCall("show_image", {"source": "employee_photo"}),)
+    if _OWN_LEAVE_BALANCE.fullmatch(text):
+        return (ToolCall("get_my_leave_balance", {}),)
     if match := _NEXT_PUBLIC_HOLIDAYS.fullmatch(text):
         count = 5 if match[1] == "five" else int(match[1])
         return (ToolCall("get_holidays", {"upcoming_count": count, "include_weekly_off": False}),)
@@ -68,6 +100,10 @@ def _hr_calls(question: str) -> tuple[ToolCall, ...]:
         period = {"from_date": dates[0], "to_date": dates[1]}
         if _OWN_ATTENDANCE.fullmatch(text):
             return (ToolCall("get_attendance", period),)
+        if _OWN_ATTENDANCE_REQUESTS.fullmatch(text):
+            return (ToolCall("get_employee_records", {
+                **period, "record_type": "attendance_request", "scope": "self",
+            }),)
         if match := _OWN_LEAVE.match(text):
             args = {**period, "status": match[1].title()} if match[1] else period
             return (ToolCall("get_my_leave_history", args),)
@@ -86,6 +122,56 @@ def _hr_calls(question: str) -> tuple[ToolCall, ...]:
                     "from_date": dates[2], "to_date": dates[2],
                 }))
     return ()
+
+
+def _attendance_period(period: str) -> dict | None:
+    if not period:
+        return {}
+    if re.fullmatch(r"(?:from|between) \d{4}-\d{2}-\d{2} (?:to|through|and) \d{4}-\d{2}-\d{2}", period):
+        start, end = _DATE.findall(period)
+        return {"from_date": start, "to_date": end}
+    if re.fullmatch(r"on \d{4}-\d{2}-\d{2}", period):
+        day = _DATE.search(period)[0]
+        return {"from_date": day, "to_date": day}
+    if match := _ATTENDANCE_MONTH.fullmatch(period):
+        year, month = int(match[2]), _MONTH_NUMBERS.get(match[1])
+        if month and year:
+            return {"from_date": date(year, month, 1).isoformat(),
+                    "to_date": date(year, month, calendar.monthrange(year, month)[1]).isoformat()}
+    return None
+
+
+def _named_attendance_call(question: str, ctx: UserContext) -> ToolCall | str | None:
+    text = " ".join(question.strip(" \t\r\n\\.!?").split())
+    match = _NAMED_ATTENDANCE.fullmatch(text) or _ATTENDANCE_FOR_EMPLOYEE.fullmatch(text)
+    if match is None:
+        return None
+    subject = match["subject"]
+    first_word = subject.split()[0].casefold()
+    if (first_word in {"me", "my", "our", "all", "the", "this", "last", "next", "today", "yesterday", "tomorrow"}
+            or (match.re is _ATTENDANCE_FOR_EMPLOYEE
+                and (first_word[0].isdigit() or first_word in _MONTH_NUMBERS))):
+        return None
+    exporting = match["verb"].casefold() in {"download", "export"} or bool(match["format"])
+    if not exporting and is_hr_admin(ctx):
+        return None
+    try:
+        target = resolve_attendance_employee(ctx, subject)
+    except AccessDenied:
+        target = None
+    except ToolInputError as exc:
+        return str(exc)
+    if not target:
+        return localized("attendance_scope", question)
+    period = _attendance_period((match["period"] or "").strip().casefold())
+    if period is None:
+        return localized("date_required", question)
+    args = {"employee_id": target, **period}
+    if exporting:
+        return ToolCall("create_report", {
+            **args, "report_type": "attendance", "file_format": (match["format"] or "excel").casefold(),
+        })
+    return ToolCall("get_attendance", args)
 
 
 def run_agent(question: str, ctx: UserContext, history: list[Message] | None = None,
@@ -109,7 +195,11 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
     arguments = {"history": history, "llm": llm, "vault": vault, "images": images}
     if route.kind == "conversational":
         return run_tool_loop(question, ctx, allowed_tools=_POLICY_TOOLS, **arguments)
-    if not images and (calls := _hr_calls(question)):
+    named_call = _named_attendance_call(question, ctx) if not images else None
+    if isinstance(named_call, str):
+        return _immediate(question, history, vault, named_call)
+    calls = ((named_call,) if named_call else _hr_calls(question)) if not images else ()
+    if calls:
         if trace and "from_date" in calls[0].args:
             trace.date_range = (calls[0].args["from_date"], calls[0].args["to_date"])
         return run_tool_loop(
@@ -120,6 +210,9 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
                 "For a successfully loaded picture, say it is shown. For a partial result, explain what is missing. "
                 "When daily attendance is requested, use a compact table with each returned date, its status, "
                 "and any requested late-arrival and early-exit flags. "
+                "For attendance requests, show each returned date range and its reason. "
+                "For a leave balance, use the returned remaining figure for the requested leave type. "
+                "If that type has no returned allocation, say so without reporting zero or another type's balance. "
                 "If listing upcoming public holidays, list the returned dates and do not include weekly offs."
             ),
         )
@@ -129,13 +222,21 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
             pattern.match(text) for pattern in (_OWN_LEAVE, _SHIFT_READ, _COMPANY_LEAVE)
         ):
             return _immediate(question, history, vault, localized("date_required", question))
-    if current_holder() is None:
-        return run_tool_loop(question, ctx, **arguments)
-
     today = datetime.now(_DHAKA).date()
     rewritten = rewrite_query(vault.mask_typed(question), history, today)
     if trace:
         trace.date_range, trace.follow_up = rewritten.date_range, bool(rewritten.previous_topic)
+    reference = {
+        "previous_topic": rewritten.previous_topic,
+        "dates_for_current_request": rewritten.date_range,
+    }
+    follow_up_guidance = (
+        "Use this reference data only to resolve what the current request refers to. "
+        "Earlier requests are already handled.\n" + json.dumps(reference, ensure_ascii=False)
+        if rewritten.previous_topic else ""
+    )
+    if current_holder() is None:
+        return run_tool_loop(question, ctx, guidance=follow_up_guidance, **arguments)
     context = retrieve(current_site(), get_frappe_client(), ctx, rewritten.search_text)
     if trace:
         trace.retrieval(context)
@@ -144,7 +245,7 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
             trace.error("retrieval", "denied")
         return _immediate(question, history, vault, localized("scope", question))
     if not (context.schemas or context.reports):
-        return run_tool_loop(question, ctx, **arguments)
+        return run_tool_loop(question, ctx, guidance=follow_up_guidance, **arguments)
 
     available = set(READ_TOOLS) if context.schemas else {"run_frappe_report"}
     # The read plan already contains the verified schema for this turn.
@@ -154,8 +255,7 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
     tools = frozenset(available)
     task = {
         "current_request": vault.mask_typed(question),
-        "previous_topic": rewritten.previous_topic,
-        "dates_for_current_request": rewritten.date_range,
+        **reference,
         "user_scope": "signed-in Frappe session",
         "employee_id": None if current_policy().blocked("name", "Employee") else ctx.employee_id,
         "company": context.company,
@@ -167,8 +267,10 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
         "Interpret shorthand and paraphrases using the verified schema labels and field meanings. "
         "If the request is clear, call the tool rather than describing a query in your answer. "
         "Use query_records, get_record_detail, and aggregate_records for verified DocTypes. "
-        "Frappe enforces access with the signed-in session. For a named employee, filter by their "
-        "employee ID or resolve their name through a verified Employee lookup. For a submitted "
+        "Frappe enforces access with the signed-in session. For a named employee, filter by name using "
+        "a verified employee_name field or by employee ID using a supplied ID or an ID resolved through a "
+        "verified Employee lookup. Keep the named person as the subject of every related read. "
+        "If you cannot apply a filter for that person, explain the limitation. For a submitted "
         "salary slip, filter Salary Slip by employee and docstatus=1, then use get_record_detail "
         "for earnings and deductions. When the caller has a linked employee ID, use it to filter "
         "personal employee records. For their direct reports, query Employee with reports_to "

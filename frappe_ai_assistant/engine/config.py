@@ -6,7 +6,7 @@ did not have to change. Secrets come from Password fields (encrypted by Frappe).
 from pydantic import SecretStr
 
 _DEFAULTS: dict = {
-    "llm_provider": "gemini", "llm_model": "", "gemini_model": "gemini-2.5-flash",
+    "llm_provider": "gemini", "llm_model": "", "gemini_model": "gemini-3.5-flash-lite",
     "groq_fallback_model": "",
     "embedding_provider": "gemini", "embedding_model": "gemini-embedding-001",
     "knowledge_packs": "erpnext_core,hrms_core", "knowledge_pack_dir": "",

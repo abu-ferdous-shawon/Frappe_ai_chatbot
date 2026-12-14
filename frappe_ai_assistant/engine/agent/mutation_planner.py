@@ -19,7 +19,9 @@ from frappe_ai_assistant.engine.indexer.alias_resolver import fuzzy_aliases, nam
 from frappe_ai_assistant.engine.indexer.sync import open_snapshot, search_metadata
 from frappe_ai_assistant.engine.indexer.vector_store import read_json
 from frappe_ai_assistant.engine.knowledge_packs.loader import active_packs
-from frappe_ai_assistant.engine.mutations.record_form import RecordForm, describe_record_form
+from frappe_ai_assistant.engine.mutations.record_form import (
+    RecordForm, describe_record_form, require_update_form_access,
+)
 from frappe_ai_assistant.engine.mutations.service import (
     MutationFailure, MutationRequest, Operation, describe_mutation_fields, frappe_failure, load_mutation_schema,
     prepare_mutation, requires_create_name, validate_create_name, writable_doctype,
@@ -255,6 +257,7 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
             if form_requested:
                 types = load_mutation_schema(client, doctype, "update")
                 describe_record_form(user, doctype, types, "update")
+                require_update_form_access(client, user, doctype, request.name)
                 return _form_result(question, history, vault, RecordForm(
                     doctype=doctype, operation="update", name=request.name, payload=request.payload,
                 ))
@@ -269,6 +272,7 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                 form = RecordForm(doctype=doctype, operation=operation)
                 if operation == "update":
                     form.name, has_form_details = _update_form_target(subject, doctype, has_form_details)
+                    require_update_form_access(client, user, doctype, form.name)
                 if not has_form_details:
                     return _form_result(question, history, vault, form)
             manual_name = operation == "create" and requires_create_name(types[doctype])
@@ -326,7 +330,9 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                 raise MutationFailure(422, "Include the exact record ID in your request.")
             if form:
                 if operation == "update":
-                    form.name = request.name or form.name
+                    if request.name and request.name != form.name:
+                        require_update_form_access(client, user, doctype, request.name)
+                        form.name = request.name
                 elif manual_name:
                     form.name = request.name
                 form.payload = _form_values(form_fields, request.payload)

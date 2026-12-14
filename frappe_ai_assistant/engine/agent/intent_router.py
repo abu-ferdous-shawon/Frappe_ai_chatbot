@@ -37,6 +37,11 @@ _REPLIES = {
         "আপনার অ্যাকাউন্ট দিয়ে এই রেকর্ড বা রিপোর্ট দেখার অনুমতি ফ্রাপে দেয়নি।",
         "Apnar account diye ei record ba report dekhar permission Frappe deyni.",
     ),
+    "attendance_scope": (
+        "You can only view or download attendance for yourself and your direct reports.",
+        "আপনি শুধু নিজের এবং আপনার সরাসরি অধীনস্থ কর্মীদের হাজিরা দেখতে বা ডাউনলোড করতে পারবেন।",
+        "Apni shudhu nijer ar apnar direct report-der hajira dekhte ba download korte parben.",
+    ),
     "retry": (
         "I couldn’t complete that query. Please check the record ID, report filters, or date range and try again.",
         "অনুরোধটি সম্পন্ন করতে পারিনি। রেকর্ড আইডি, রিপোর্ট ফিল্টার বা তারিখের সীমা দেখে আবার চেষ্টা করুন।",

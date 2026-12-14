@@ -103,10 +103,11 @@ REPORT_FIELDS = {
     requires_employee=True,
     description=(
         "Create a downloadable Excel or CSV report file. report_type is one of: "
-        "attendance (yours, or scope=team for all your direct reports), "
+        "attendance (yours or one employee by employee_id, or scope=team for all direct reports), "
         "leave_history, leave_balance, holidays, payslips (yours only). Use it "
         "when the person asks for a report, a file, a spreadsheet, Excel or CSV. "
-        "The file is made on the server; you only learn how many rows it has."
+        "For a named employee, supply their verified employee ID. Never substitute another person "
+        "or use team scope. Say a file was created only when the tool returns a file."
     ),
     parameters={"type": "object", "properties": {
         "report_type": {"type": "string", "enum": list(REPORTS),
@@ -134,6 +135,8 @@ def create_report(ctx: UserContext, report_type=None, file_format=None, scope=No
     scope = (scope or "me").lower()
     if scope not in ("me", "team"):
         raise ToolInputError("scope must be me or team.")
+    if scope == "team" and employee_id:
+        raise ToolInputError("Choose either one employee or the whole team.")
     if (scope == "team" or target != ctx.employee_id) and report_type != "attendance":
         raise AccessDenied("Only attendance reports can cover other people.")
 

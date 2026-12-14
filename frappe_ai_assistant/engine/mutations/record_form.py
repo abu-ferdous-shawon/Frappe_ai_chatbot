@@ -30,11 +30,23 @@ def form_schema(client: FrappeClient, user: UserContext, doctype: str,
                 operation: FormOperation = "create", name: str | None = None) -> dict:
     types = load_mutation_schema(client, doctype, operation)
     schema = describe_record_form(user, doctype, types, operation)
-    if operation == "update" and name:
-        doc = load_mutation_record(client, user, MutationRequest(operation=operation, doctype=doctype, name=name))
-        schema["modified"] = doc["modified"]
-        schema["values"] = {field["fieldname"]: doc.get(field["fieldname"]) for field in schema["fields"]}
+    if operation == "update":
+        if name:
+            doc = load_mutation_record(client, user, MutationRequest(operation=operation, doctype=doctype, name=name))
+            schema["modified"] = doc["modified"]
+            schema["values"] = {field["fieldname"]: doc.get(field["fieldname"]) for field in schema["fields"]}
+        else:
+            require_update_form_access(client, user, doctype)
     return schema
+
+
+def require_update_form_access(client: FrappeClient, user: UserContext, doctype: str,
+                               name: str | None = None) -> None:
+    own_name = next((value for field, _, value in self_filters(doctype, user) if field == "name"), None)
+    if own_name and name and name != own_name:
+        raise MutationFailure(403, "This chat tool is limited to your own record.")
+    if not client.has_document_permission(doctype, "write", name or own_name):
+        raise MutationFailure(403, "Frappe denied permission for this change.")
 
 
 def describe_record_form(user: UserContext, doctype: str, types: dict[str, dict], operation: FormOperation) -> dict:
