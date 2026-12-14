@@ -105,7 +105,7 @@
    "fieldname": "embedding_provider",
    "label": "Embedding provider",
    "fieldtype": "Select",
-   "options": "gemini",
+"options": "gemini\nlocal",
    "default": "gemini"
   },
   {

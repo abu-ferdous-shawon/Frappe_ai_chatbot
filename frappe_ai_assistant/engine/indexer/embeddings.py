@@ -1,12 +1,17 @@
 """Embedding backends for metadata cards and search queries."""
 import hashlib
 import re
+import time
 from collections.abc import Iterator
 
 import httpx2
 import numpy as np
 
 from frappe_ai_assistant.engine.core.sites import SiteConfig
+
+
+MAX_ATTEMPTS = 10      # on 429/503 wait 30s, 60s, 90s ... up to 120s between tries
+PACE_SECONDS = 1.5     # small pause between batches to stay under the per-minute quota
 
 
 class EmbeddingError(RuntimeError):
@@ -43,7 +48,7 @@ class GeminiEmbeddings:
             api_key=api_key,
             vertexai=False,
             http_options=types.HttpOptions(
-                timeout=30_000,
+                timeout=90_000,
                 retry_options=types.HttpRetryOptions(
                     attempts=3, max_delay=15, http_status_codes=[429, 500, 502, 503, 504],
                 ),
@@ -61,16 +66,26 @@ class GeminiEmbeddings:
         batch_size = 32
         for start in range(0, len(texts), batch_size):
             batch = texts[start:start + batch_size]
-            try:
-                response = self.client.models.embed_content(
-                    model=self.model,
-                    contents=[types.Content(parts=[types.Part.from_text(text=text)]) for text in batch],
-                    config=types.EmbedContentConfig(**config),
-                )
-            except errors.APIError as exc:
-                raise EmbeddingError(f"Gemini embedding request failed (HTTP {exc.code})") from None
-            except httpx2.TransportError:
-                raise EmbeddingError("Could not reach the Gemini embedding API") from None
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                try:
+                    response = self.client.models.embed_content(
+                        model=self.model,
+                        contents=[types.Content(parts=[types.Part.from_text(text=text)]) for text in batch],
+                        config=types.EmbedContentConfig(**config),
+                    )
+                    break
+                except errors.APIError as exc:
+                    if exc.code in (429, 503) and attempt < MAX_ATTEMPTS:
+                        time.sleep(min(30 * attempt, 120))
+                        continue
+                    raise EmbeddingError(f"Gemini embedding request failed (HTTP {exc.code})") from None
+                except httpx2.TransportError:
+                    if attempt < MAX_ATTEMPTS:
+                        time.sleep(min(10 * attempt, 60))
+                        continue
+                    raise EmbeddingError("Could not reach the Gemini embedding API") from None
+            if not query:
+                time.sleep(PACE_SECONDS)
             rows = response.embeddings or []
             if len(rows) != len(batch):
                 raise EmbeddingError(f"{self.model} returned {len(rows)} embeddings for {len(batch)} inputs")

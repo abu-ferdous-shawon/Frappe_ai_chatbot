@@ -179,8 +179,9 @@ def read_report(client: FrappeClient, name: str, policy: NeverSendPolicy) -> dic
         try:
             details = client.call_method("frappe.desk.query_report.get_script", {"report_name": name})
         except FrappeError as exc:
-            if exc.status_code not in {403, 404}:
+            if exc.status_code not in {403, 404, 500}:
                 raise
+            # A report whose script cannot load must not stop the whole index; use its stored script.
             details = None
         script = _text(details.get("script")) if isinstance(details, dict) else _text(doc.get("javascript"))
         filters = details.get("filters") if isinstance(details, dict) else None
