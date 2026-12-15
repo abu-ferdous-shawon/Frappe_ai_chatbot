@@ -1,5 +1,11 @@
-const RECORDING_LIMIT_MS = 55_000;
+const RECORDING_LIMIT_MS = 60_000;
 const WAV_RATE = 16_000;
+const RESPONSE_ERRORS = {
+  413: 'The recording is too large. The limit is 4 MB.',
+  422: 'The recording could not be used. Try speaking again.',
+  429: 'Too many recordings. Please wait a moment and try again.',
+  503: 'Voice input is unavailable right now.',
+};
 const LABELS = {
   idle: 'Voice Input',
   requesting: 'Allow microphone access',
@@ -67,7 +73,9 @@ async function toWav(blob) {
   } finally {
     await decoder.close();
   }
-  const offline = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * WAV_RATE)), WAV_RATE);
+  const samples = Math.ceil(decoded.duration * WAV_RATE);
+  const maxSamples = (RECORDING_LIMIT_MS / 1000) * WAV_RATE;
+  const offline = new OfflineAudioContext(1, Math.min(maxSamples, Math.max(1, samples)), WAV_RATE);
   const source = offline.createBufferSource();
   source.buffer = decoded;
   source.connect(offline.destination);
@@ -157,8 +165,11 @@ export function mountVoiceInput({ styleRoot, before, input, endpoint, headers, l
         input.value = [input.value.trim(), data.text.trim()].filter(Boolean).join(' ');
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.focus();
+      } else if (response.ok) {
+        onError('No intelligible speech was heard. Please try again.');
       } else {
-        onError(typeof data.detail === 'string' ? data.detail : 'Voice input failed. Please try again.');
+        const message = typeof data.detail === 'string' ? data.detail.trim() : '';
+        onError(message || RESPONSE_ERRORS[response.status] || 'Voice input failed. Please try again.');
       }
     } catch {
       if (take === recording) onError('The recording could not be processed. Please try again.');

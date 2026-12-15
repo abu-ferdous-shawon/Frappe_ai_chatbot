@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from frappe_ai_assistant.engine.core.language import detect_language
+from frappe_ai_assistant.engine.core.language import Language, detect_language
 from frappe_ai_assistant.engine.indexer.alias_resolver import resembles_word
 
 _INTENT_WORDS = re.compile(r"\b(apply (?:for )?(?:leave|pto)|take action|create|add|insert|update|edit|change|set|submit|cancel|delete|remove|approve|reject|amend|make)\b", re.I)
@@ -43,6 +43,11 @@ _REPLIES = {
         "I can look up records and explain the process. Making changes through chat requires the confirmation flow.",
         "আমি রেকর্ড খুঁজতে এবং প্রক্রিয়া বুঝিয়ে দিতে পারি। চ্যাট থেকে পরিবর্তন করতে নিশ্চিতকরণের ধাপ প্রয়োজন।",
         "Ami record khujte ebong process bujhiye dite pari. Chat theke poriborton korte confirmation lagbe.",
+    ),
+    "clarify_intent": (
+        "What would you like me to look up or prepare in Frappe? Include the record or report name if you know it.",
+        "ফ্রাপেতে কী খুঁজতে বা প্রস্তুত করতে চান? জানা থাকলে রেকর্ড বা রিপোর্টের নাম বলুন।",
+        "Frappe-e ki khujte ba prostut korte chan? Jana thakle record ba report-er nam bolun.",
     ),
     "scope": (
         "Frappe denied access to that record or report for your account.",
@@ -125,8 +130,8 @@ def normalize_write_verb(question: str) -> str:
     return question[:match.start(1)] + matches[0] + question[match.end(1):]
 
 
-def localized(key: str, question: str) -> str:
-    language = detect_language(question)
+def localized(key: str, question: str, *, language: Language | None = None) -> str:
+    language = language or detect_language(question)
     index = {"bangla": 1, "banglish": 2}.get(language, 0)
     if question.strip(" !?.").casefold() in {"dhonnobad", "assalamu alaikum"}:
         index = 2

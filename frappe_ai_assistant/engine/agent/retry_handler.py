@@ -30,7 +30,7 @@ def _validation_message(error: FrappeError, fields: list[dict], target: str | No
     policy = current_policy()
     names = {field[key].casefold() for field in fields for key in ("fieldname", "label")
              if isinstance(field.get(key), str) and not policy.blocked(field[key])}
-    for detail in (*error.details, error.message):
+    for detail in (error.error_message, str(error)):
         text = _EMPHASIS.sub("", detail).strip()
         if error.error_type and text.startswith(error.error_type + ": "):
             text = text.removeprefix(error.error_type + ": ")

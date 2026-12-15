@@ -86,7 +86,8 @@ def _translate(exc: Exception) -> FrappeError:
     status = _STATUS.get(kind)
     if status is None:
         status = 417 if kind in VALIDATION_ERRORS else 500
-    return FrappeError(status, "Frappe request failed", error_type=kind)
+    validation_detail = str(exc) if kind in VALIDATION_ERRORS | DATABASE_ERRORS else ""
+    return FrappeError(status, "Frappe request failed", error_type=kind, error_message=validation_detail)
 
 
 class FrappeClient:

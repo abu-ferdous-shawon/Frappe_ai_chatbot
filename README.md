@@ -70,10 +70,19 @@ report names for the account that sent them. Full transcripts are available for 
 - Chat text and tool results are sent to the configured model provider (Gemini/Groq). Check that this
   is acceptable for your data before enabling it.
 
-## Not included
+## Voice input
 
-Voice input (Whisper speech-to-text) was left out; it needs a large local model and does not suit
-Frappe worker processes. Use a separate service if you need it.
+In **AI Assistant Settings → Voice input**, enable the microphone and choose **Auto** or **Banglish**.
+Leave **Speech model** blank to use the chat model, or select a Gemini model that accepts audio
+and is available on your existing project's [free tier](https://aistudio.google.com/docs/pricing).
+Use an unbilled Gemini project to stay on the free tier. Google's
+[rate limits](https://aistudio.google.com/docs/rate-limits) apply in addition to your site limit.
+
+Desk needs HTTPS or localhost for microphone access. Recordings are limited to 60 seconds and 4 MB.
+The assistant sends the audio to Google for transcription. Check the
+[Gemini API data terms](https://aistudio.google.com/docs/terms#data-use-unpaid) before enabling
+this feature, and avoid dictating sensitive, confidential, or personal information on the free tier.
+The app processes audio in memory and puts the transcript in the composer for review before you send it.
 
 ## Status
 

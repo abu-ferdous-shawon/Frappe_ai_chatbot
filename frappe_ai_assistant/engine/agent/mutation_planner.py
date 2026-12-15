@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from frappe_ai_assistant.engine.agent.intent_router import localized, normalize_write_verb, requested_shift, route_intent
 from frappe_ai_assistant.engine.core.agent import AgentResult
-from frappe_ai_assistant.engine.core.language import language_hint
+from frappe_ai_assistant.engine.core.language import HINTS, Language, language_hint
 from frappe_ai_assistant.engine.core.llm import get_llm
 from frappe_ai_assistant.engine.core.llm.base import LLMError, LLMProvider, Message
 from frappe_ai_assistant.engine.core.masking import TOKEN_RE, Vault
@@ -203,14 +203,23 @@ def _draft_result(question: str, answer: str, history: list[Message], vault: Vau
     ], vault=vault, mutation=proposal, record_form=form)
 
 
+def explicit_mutation(question: str) -> bool:
+    return bool(requested_shift(question) or _TARGET_INTRO.match(normalize_write_verb(question.strip())))
+
+
+def _mentions_name(question: str, name: str) -> bool:
+    return re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", question) is not None
+
+
 def plan_mutation(question: str, user: UserContext, client: FrappeClient, history: list[Message],
                   vault: Vault, llm: LLMProvider | None, *, guided_create: bool = False,
-                  guided_update: bool = False) -> AgentResult:
+                  guided_update: bool = False, interpreted_question: str | None = None,
+                  response_language: Language | None = None) -> AgentResult:
     shift = requested_shift(question)
     if shift:
         return _plan_shift_request(question, shift, user, client, history, vault, guided_create)
     phone_update = _MY_PHONE_UPDATE.fullmatch(question.strip().removesuffix("\\").rstrip())
-    command = normalize_write_verb(question.strip(" \t\r\n\\.!"))
+    command = normalize_write_verb((interpreted_question or question).strip(" \t\r\n\\.!"))
     intro = _TARGET_INTRO.match(command)
     if intro:
         subject_start = intro.end()
@@ -280,6 +289,8 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                 form = RecordForm(doctype=doctype, operation=operation)
                 if operation == "update":
                     form.name, has_form_details = _update_form_target(subject, doctype, has_form_details)
+                    if interpreted_question and form.name and not _mentions_name(question, form.name):
+                        form.name = None
                     require_update_form_access(client, user, doctype, form.name)
                 if not has_form_details:
                     return _form_result(question, history, vault, form)
@@ -295,6 +306,7 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                 "field such as subject or applicant_name. "
             )
             schema = describe_mutation_fields(doctype, operation, types)
+            hint = HINTS.get(response_language, "") if response_language else language_hint(question)
             guidance = (
                 f"You can prepare one {operation} proposal for {doctype} using propose_mutation. "
                 "When the request supplies the necessary data, call that tool. The user's latest message is the only "
@@ -304,7 +316,7 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                 "Ask for missing inputs using a question. If the intended field is unclear, "
                 "offer relevant field labels from the schema and ask which one to change. "
                 "A proposal never changes Frappe. "
-                f"Field schema data: {json.dumps(schema, ensure_ascii=False)}\n{language_hint(question)}"
+                f"Field schema data: {json.dumps(schema, ensure_ascii=False)}\n{hint}"
             )
             if form:
                 guidance += "\nThe form handles missing inputs. Call the tool with any field values explicitly provided, even if incomplete."
@@ -332,9 +344,7 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
             request = MutationRequest.model_validate(proposal)
             if request.operation != operation or request.doctype != doctype:
                 raise MutationFailure(422, "The proposed operation or DocType did not match the request. Please restate it.")
-            if request.name is not None and not re.search(
-                rf"(?<![\w.-]){re.escape(request.name)}(?![\w-]|\.\w)", question,
-            ):
+            if request.name is not None and not _mentions_name(question, request.name):
                 raise MutationFailure(422, "Include the exact record ID in your request.")
             if form:
                 if operation == "update":

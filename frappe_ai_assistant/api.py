@@ -22,7 +22,7 @@ from frappe_ai_assistant.engine.agent.orchestrator import run_agent
 from frappe_ai_assistant.engine.auth.credentials import Credentials
 from frappe_ai_assistant.engine.auth.security import AccessDenied, UserContext, has_role, resolve_context
 from frappe_ai_assistant.engine.config import settings
-from frappe_ai_assistant.engine.core import audit
+from frappe_ai_assistant.engine.core import audit, speech
 from frappe_ai_assistant.engine.core.answer_text import strip_source_references
 from frappe_ai_assistant.engine.core.llm.base import ImageData, LLMBusy, LLMError, Message
 from frappe_ai_assistant.engine.core.masking import TOKEN_RE
@@ -52,13 +52,18 @@ _CONVERSATION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 # ---------- helpers ----------
 
-def _fail(status: int, message: str):
+def _fail(status: int, message: str, *, skip_error_log: bool = False):
     """Stop the request with an HTTP status the widget understands (message arrives as 'detail')."""
     cls = _ERRORS.get(status)
     if cls is None:
         cls = _ERRORS[status] = type(f"AIAssistantError{status}", (frappe.ValidationError,),
                                      {"http_status_code": status})
-    frappe.throw(message, exc=cls)
+    if skip_error_log:
+        error = cls(message)
+        error.skip_error_log = True
+        frappe.throw(message, exc=error)
+    else:
+        frappe.throw(message, exc=cls)
 
 
 def _guard() -> None:
@@ -192,6 +197,67 @@ def conversation_history(conversation_id: str, before: int | None = None):
     _guard()
     _check_conversation_id(conversation_id)
     return chat_history.turns(conversation_id, before)
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def speech_config():
+    return {"enabled": bool(frappe.session.user != "Guest" and settings.enabled
+                            and settings.speech_enabled and settings.gemini_api_key.get_secret_value().strip())}
+
+
+@frappe.whitelist(methods=["POST"])
+def transcribe():
+    _guard()
+    user = frappe.session.user
+    started = time.monotonic()
+    byte_count = frappe.request.content_length or 0
+    duration = None
+    lang = frappe.form_dict.get("lang", "auto")
+    valid_lang = lang in ("auto", "bn", "en")
+    style = "Banglish" if settings.speech_output_style == "Banglish" else "Auto"
+    status = 500
+
+    def reject(code: int, message: str):
+        nonlocal status
+        status = code
+        _fail(code, message, skip_error_log=True)
+
+    try:
+        if not settings.speech_enabled:
+            reject(403, _("Voice input is switched off on this site."))
+        wait = runtime.hit("speech", user, settings.speech_rate_per_minute)
+        if wait:
+            reject(429, _("You are sending recordings too quickly. Try again in {0} seconds.").format(wait))
+        if byte_count > speech.MAX_AUDIO_BYTES:
+            reject(413, _("The recording is too large. The limit is 4 MB."))
+        if not valid_lang:
+            reject(422, _("Choose auto, bn, or en for the recording language."))
+        if frappe.request.mimetype != "audio/wav":
+            reject(422, _("Send the recording as audio/wav."))
+        data = frappe.request.get_data()
+        byte_count = len(data)
+        if byte_count > speech.MAX_AUDIO_BYTES:
+            reject(413, _("The recording is too large. The limit is 4 MB."))
+        try:
+            duration, _rms = speech.read_wav_info(data)
+        except speech.SpeechInputError as exc:
+            reject(422, _(str(exc)))
+
+        model = settings.speech_model.strip() or settings.llm_model.strip() or settings.gemini_model
+        try:
+            text = speech.transcribe(data, lang, style, settings.gemini_api_key.get_secret_value().strip(), model)
+        except speech.SpeechUnavailable as exc:
+            reason = str(exc)
+        else:
+            status = 200
+            return {"text": text}
+        # The sanitized message is logged after leaving the provider exception context.
+        frappe.log_error(title="AI Assistant: speech error", message=reason, defer_insert=True)
+        reject(503, _("Voice input is unavailable right now."))
+    finally:
+        audit.record("speech", user=user, bytes=byte_count, duration_seconds=duration,
+                     lang=lang if valid_lang else "invalid", style=style, status=status,
+                     latency_ms=round((time.monotonic() - started) * 1000))
 
 
 @frappe.whitelist(methods=["POST"])

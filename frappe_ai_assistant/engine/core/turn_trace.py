@@ -20,6 +20,8 @@ def _columns(fields: list[dict]) -> list[dict]:
 @dataclass
 class TurnTrace:
     intent: str = "chat"
+    language: str = "other"
+    interpretation: str = "local"
     date_range: tuple[str, str] | None = None
     follow_up: bool = False
     matched_doctypes: list[str] = field(default_factory=list)
@@ -95,7 +97,8 @@ class TurnTrace:
         self.error_trace.append({"stage": stage, "outcome": outcome, **labels})
 
     def query_summary(self, *, verified_only: bool = False) -> dict:
-        return {"intent": self.intent, "follow_up": self.follow_up,
+        return {"intent": self.intent, "language": self.language, "interpretation": self.interpretation,
+                "follow_up": self.follow_up,
                 "date_range": list(self.date_range) if self.date_range else None,
                 "doctypes": list(self.schemas) if verified_only else self.matched_doctypes,
                 "reports": list(self.reports) if verified_only else self.matched_reports}

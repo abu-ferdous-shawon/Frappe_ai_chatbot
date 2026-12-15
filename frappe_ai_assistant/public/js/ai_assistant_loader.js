@@ -22,6 +22,8 @@
 
   function route(path, method) {
     var m;
+    if (path === '/speech/config') { return API + 'speech_config'; }
+    if (path === '/stt') { return API + 'transcribe'; }
     if (path === '/chat/welcome') { return API + 'welcome'; }
     if (path === '/chat/conversations') { return API + 'conversations'; }
     if (path === '/chat/history') { return API + 'conversation_history'; }
@@ -59,7 +61,6 @@
     var query = q < 0 ? '' : rest.slice(q + 1);
     var method = ((init && init.method) || 'GET').toUpperCase();
 
-    if (path === '/speech/config') { return Promise.resolve(json({ enabled: false }, 200)); }
     var target = route(path, method);
     if (!target) { return Promise.resolve(json({ detail: 'Unknown assistant request.' }, 404)); }
     if (query) { target += (target.indexOf('?') < 0 ? '?' : '&') + query; }

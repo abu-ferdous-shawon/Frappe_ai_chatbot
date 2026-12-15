@@ -588,9 +588,9 @@
 
   async function initVoiceInput() {
     try {
-      var response = await fetch(BASE + '/speech/config', { credentials: 'same-origin' });
+      var response = await fetch(BASE + '/speech/config', { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok || !(await response.json()).enabled) return;
-      var speech = await import(BASE + '/voice_input.js');
+      var speech = await import(BASE + '/voice_input.js' + assetVersion);
       voiceInput = speech.mountVoiceInput({
         styleRoot: shadow, before: sendBtn, input: input, endpoint: BASE + '/stt', headers: headers,
         onActiveChange: function (active) { sendBtn.disabled = sessionExpired || busy || active; },

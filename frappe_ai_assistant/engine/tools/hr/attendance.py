@@ -1,8 +1,11 @@
 import datetime
-from collections import Counter
+from collections import Counter, defaultdict
 
 from frappe_ai_assistant.engine.frappe_client.client import get_frappe_client
-from frappe_ai_assistant.engine.auth.security import ToolInputError, UserContext, require_access
+from frappe_ai_assistant.engine.auth.security import AccessDenied, ToolInputError, UserContext, require_access
+from frappe_ai_assistant.engine.records.scope import resolve_access
+from frappe_ai_assistant.engine.registry import get_profile
+from frappe_ai_assistant.engine.tools.common import resolve_range
 from frappe_ai_assistant.engine.tools.registry import tool
 
 MAX_DAYS = 93  # about three months per request
@@ -76,3 +79,44 @@ def get_attendance(ctx: UserContext, employee_id: str | None = None,
         "summary": dict(Counter(r["status"] for r in rows)),
         "records": rows,
     }
+
+
+@tool(
+    name="get_team_attendance_summary",
+    requires_employee=True,
+    description="Get submitted attendance grouped by direct report and status for the requested dates.",
+    parameters={"type": "object", "properties": {
+        "from_date": {"type": "string", "description": "First date, YYYY-MM-DD."},
+        "to_date": {"type": "string", "description": "Last date, YYYY-MM-DD."},
+    }},
+)
+def get_team_attendance_summary(ctx: UserContext, from_date=None, to_date=None) -> dict:
+    profile = get_profile()
+    attendance = profile.enabled_types().get("attendance")
+    if not attendance:
+        raise AccessDenied("Team attendance is unavailable on this site.")
+    access = resolve_access(ctx, profile, attendance, "team", None)
+    start, end = resolve_range(None, from_date, to_date, default="30days")
+    limit = profile.limits.max_rows
+    rows = get_frappe_client().get_all(
+        "Attendance", ["employee", "employee_name", "attendance_date", "status"],
+        filters=[["employee", "in", list(access.employee_ids or ())], ["docstatus", "=", 1],
+                 ["attendance_date", ">=", start.isoformat()], ["attendance_date", "<=", end.isoformat()]],
+        order_by="attendance_date asc, name asc", max_rows=limit + 1,
+    )
+    if len(rows) > limit:
+        return {"limit_exceeded": True}
+
+    names = {}
+    dates = defaultdict(lambda: defaultdict(set))
+    for row in rows:
+        employee = row.get("employee")
+        if employee and row.get("status") and row.get("attendance_date"):
+            if row.get("employee_name") or employee not in names:
+                names[employee] = row.get("employee_name")
+            dates[employee][row["status"]].add(row["attendance_date"])
+    return {"count": len(rows), "employees": [
+        {"employee": employee, "employee_name": names[employee], "statuses": [
+            {"status": status, "dates": sorted(days)} for status, days in statuses.items()
+        ]} for employee, statuses in sorted(dates.items(), key=lambda item: (names[item[0]] or item[0]).casefold())
+    ]}

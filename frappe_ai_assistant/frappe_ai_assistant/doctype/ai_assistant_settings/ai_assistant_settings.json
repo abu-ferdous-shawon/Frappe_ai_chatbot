@@ -28,6 +28,11 @@
   "registry_profile",
   "policy_language",
   "hr_admin_employees",
+  "sb_speech",
+  "speech_enabled",
+  "speech_model",
+  "speech_output_style",
+  "speech_rate_per_minute",
   "sb_limits",
   "rate_limit_chat_per_minute"
  ],
@@ -172,6 +177,36 @@
    "label": "Extra HR admin employee IDs",
    "fieldtype": "Small Text",
    "description": "Comma separated. Role-based HR access comes from Frappe roles."
+  },
+  {
+   "fieldname": "sb_speech",
+   "label": "Voice input",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "speech_enabled",
+   "label": "Enable voice input",
+   "fieldtype": "Check",
+   "default": "0"
+  },
+  {
+   "fieldname": "speech_model",
+   "label": "Speech model",
+   "fieldtype": "Data",
+   "description": "Leave empty to use the chat model"
+  },
+  {
+   "fieldname": "speech_output_style",
+   "label": "Speech output style",
+   "fieldtype": "Select",
+   "options": "Auto\nBanglish",
+   "default": "Auto"
+  },
+  {
+   "fieldname": "speech_rate_per_minute",
+   "label": "Recordings per user per minute",
+   "fieldtype": "Int",
+   "default": "10"
   },
   {
    "fieldname": "sb_limits",

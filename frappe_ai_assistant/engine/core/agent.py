@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable
 
 from frappe_ai_assistant.engine.core.answer_language import fallback_answer, localize_answer
 from frappe_ai_assistant.engine.core.answer_text import strip_source_references
-from frappe_ai_assistant.engine.core.language import HINTS, detect_language
+from frappe_ai_assistant.engine.core.language import HINTS, Language, detect_language
 from frappe_ai_assistant.engine.core.llm import get_llm
 from frappe_ai_assistant.engine.core.llm.base import ImageData, LLMProvider, LLMResponse, Message, ToolCall
 from frappe_ai_assistant.engine.core.masking import Vault
@@ -92,12 +92,13 @@ def run_agent(question: str, ctx: UserContext,
               contextual_tools: frozenset[str] = frozenset(),
               read_retry: "ReadRetry | None" = None,
               initial_calls: tuple[ToolCall, ...] = (),
-              format_result: Callable[[dict | list], str] | None = None) -> AgentResult:
+              format_result: Callable[[dict | list], str] | None = None,
+              response_language: Language | None = None) -> AgentResult:
     vault = vault if vault is not None else Vault()
     if not get_tool_specs():
         load_all_tools()
 
-    language = detect_language(question)
+    language = response_language or detect_language(question)
     hint, fallback = HINTS.get(language, ""), fallback_answer(language)
     tools = get_tool_specs(include_contextual=bool(contextual_tools),
                            has_employee=bool(initial_calls) or ctx.employee_id is not None)
@@ -155,9 +156,9 @@ def run_agent(question: str, ctx: UserContext,
                 if not requested_tool:
                     requested_tool = True
                     continue
-                masked_answer, reply.raw = localized("read_failed", question), None
+                masked_answer, reply.raw = localized("read_failed", question, language=language), None
             if correction and not masked_answer.endswith("?"):
-                masked_answer, reply.raw = localized("retry", question), None
+                masked_answer, reply.raw = localized("retry", question, language=language), None
             invented = vault.unknown_placeholders(masked_answer)
 
             if invented and not retried:
@@ -253,14 +254,14 @@ def run_agent(question: str, ctx: UserContext,
                 initial_results.append({"tool": call.name, **protected})
             messages.append(Message("tool", tool_name=call.name, tool_result=protected))
         if stop:
-            answer = localized(stop, question)
+            answer = localized(stop, question, language=language)
             messages.append(Message("assistant", text=answer))
             _tidy(messages, rejected_at)
             return AgentResult(answer, messages, tool_log, vault, files, pictures)
 
         if initial_calls and all("error" in result for result in initial_results):
             answer = (initial_results[0]["error"] if language == "other"
-                      else localized("read_failed", question))
+                      else localized("read_failed", question, language=language))
             messages.append(Message("assistant", text=answer))
             return AgentResult(answer, messages, tool_log, vault, files, pictures)
         if format_result and initial_results:
