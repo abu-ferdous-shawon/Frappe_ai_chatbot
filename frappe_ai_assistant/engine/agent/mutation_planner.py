@@ -207,14 +207,19 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                   vault: Vault, llm: LLMProvider | None, *, guided_create: bool = False,
                   guided_update: bool = False) -> AgentResult:
     phone_update = _MY_PHONE_UPDATE.fullmatch(question.strip().removesuffix("\\").rstrip())
-    operation = _literal_operation(question)
-    targets = ["Employee"] if phone_update else _targets(question)
+    command = normalize_write_verb(question.strip(" \t\r\n\\.!"))
+    intro = _TARGET_INTRO.match(command)
+    if intro:
+        subject_start = intro.end()
+        command = command[:subject_start] + re.sub(
+            r"^to[ -]?do(?=$|[\s:=])", "ToDo", command[subject_start:], flags=re.I,
+        )
+    operation = _literal_operation(command)
+    targets = ["Employee"] if phone_update else _targets(command)
     form_requested = (guided_create and operation == "create") or (guided_update and operation == "update")
     subject = ""
     has_form_details = False
     if form_requested:
-        command = normalize_write_verb(question.strip(" \t\r\n\\.!"))
-        intro = _TARGET_INTRO.match(command)
         if intro:
             subject = command[intro.end():]
         explicit = _EXPLICIT_DOCTYPE.search(command)
