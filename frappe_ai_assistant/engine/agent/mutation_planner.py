@@ -5,7 +5,7 @@ import time
 
 from pydantic import ValidationError
 
-from frappe_ai_assistant.engine.agent.intent_router import normalize_write_verb, route_intent
+from frappe_ai_assistant.engine.agent.intent_router import localized, normalize_write_verb, requested_shift, route_intent
 from frappe_ai_assistant.engine.core.agent import AgentResult
 from frappe_ai_assistant.engine.core.language import language_hint
 from frappe_ai_assistant.engine.core.llm import get_llm
@@ -206,6 +206,9 @@ def _draft_result(question: str, answer: str, history: list[Message], vault: Vau
 def plan_mutation(question: str, user: UserContext, client: FrappeClient, history: list[Message],
                   vault: Vault, llm: LLMProvider | None, *, guided_create: bool = False,
                   guided_update: bool = False) -> AgentResult:
+    shift = requested_shift(question)
+    if shift:
+        return _plan_shift_request(question, shift, user, client, history, vault, guided_create)
     phone_update = _MY_PHONE_UPDATE.fullmatch(question.strip().removesuffix("\\").rstrip())
     command = normalize_write_verb(question.strip(" \t\r\n\\.!"))
     intro = _TARGET_INTRO.match(command)
@@ -370,6 +373,34 @@ def plan_mutation(question: str, user: UserContext, client: FrappeClient, histor
                               round((time.monotonic() - started) * 1000, 2), status=status)
     answer = f"Review the proposed change below. Click Confirm {operation} to apply it or Discard to dismiss it."
     return _draft_result(question, answer, history, vault, proposal=prepared)
+
+
+def _plan_shift_request(question: str, shift: str, user: UserContext, client: FrappeClient,
+                        history: list[Message], vault: Vault, guided_create: bool) -> AgentResult:
+    doctype = "Shift Request"
+    if trace := current_trace():
+        trace.matched_doctypes = [doctype]
+    if user.employee_id is None:
+        return _draft_result(question, localized("employee_required", question), history, vault)
+    try:
+        types = load_mutation_schema(client, doctype, "create")
+        fields = describe_record_form(user, doctype, types, "create")["fields"]
+    except FrappeError as exc:
+        return _draft_result(question, str(frappe_failure(exc)), history, vault)
+    except MutationFailure as exc:
+        return _draft_result(question, str(exc), history, vault)
+    if not guided_create:
+        return _draft_result(question, localized("shift_start_required", question), history, vault)
+
+    defaults = {"employee": user.employee_id, "shift_type": shift}
+    try:
+        employee = client.get_doc("Employee", user.employee_id, fields=["company", "shift_request_approver"])
+        defaults.update(company=employee.get("company"), approver=employee.get("shift_request_approver"))
+    except FrappeError:
+        pass  # The form can still collect these values through permission-checked links.
+    payload = _form_values(fields, {key: value for key, value in defaults.items() if value})
+    return _draft_result(question, localized("shift_start_required", question), history, vault,
+                         form=RecordForm(doctype=doctype, payload=payload))
 
 
 def _form_result(question: str, history: list[Message], vault: Vault, form: RecordForm) -> AgentResult:

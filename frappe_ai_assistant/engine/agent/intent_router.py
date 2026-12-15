@@ -22,6 +22,10 @@ OWN_SHIFT_REQUEST = re.compile(
     r"(?:hoise|hoiche|hoiseche|hoyese|hoyeche|hoyse|holo)(?: ki)?)?"
     r"|আমার শিফট (?:পরিবর্তনের )?আবেদন(?: (?:অনুমোদন|প্রত্যাখ্যান) (?:হয়েছে|হয়েছে|হলো)(?: কি)?)?)"
 )
+_BANGLISH_SHIFT_CREATE = re.compile(
+    r"ami (?P<shift>[\w .'-]{1,100}? shift)(?:\s+|\s*-\s*)e jete chai\s*,?\s*"
+    r"(?:(?:ekta|ekti) )?(?:shift )?request (?:dao|den|koro|korun)", re.I,
+)
 _SHORTCUTS = {
     "hello": {"hi", "hello", "hey", "good morning", "good afternoon", "good evening", "হ্যালো", "নমস্কার", "আসসালামু আলাইকুম", "assalamu alaikum"},
     "thanks": {"thanks", "thank you", "thanks a lot", "ধন্যবাদ", "dhonnobad"},
@@ -54,6 +58,11 @@ _REPLIES = {
         "Your Frappe login needs a linked active Employee record for this lookup.",
         "এই তথ্য দেখতে আপনার ফ্রাপে অ্যাকাউন্টের সঙ্গে একটি সক্রিয় কর্মী রেকর্ড যুক্ত থাকতে হবে।",
         "Ei tottho dekhte apnar Frappe login-er shathe ekta active Employee record link kora thakte hobe.",
+    ),
+    "shift_start_required": (
+        "What date should the shift request start? Include an end date if the change is temporary.",
+        "শিফট পরিবর্তন কোন তারিখ থেকে শুরু হবে? পরিবর্তনটি সাময়িক হলে শেষের তারিখও দিন।",
+        "Shift request kon tarikh theke shuru hobe? Samoyik hole shesher tarikh-o din.",
     ),
     "retry": (
         "I couldn’t complete that query. Please check the record ID, report filters, or date range and try again.",
@@ -94,6 +103,12 @@ class Intent:
     reply: str | None = None
 
 
+def requested_shift(question: str) -> str | None:
+    text = " ".join(question.strip(" \t\r\n\\!?.।").split())
+    match = _BANGLISH_SHIFT_CREATE.fullmatch(text)
+    return match["shift"] if match else None
+
+
 def normalize_write_verb(question: str) -> str:
     """Correct a probable opening action verb without changing field values."""
     match = re.match(r"\s*(?:please\s+)?(?:(?:can|could|would) (?:you|u)\s+)?([a-z]+)\s+", question, re.I)
@@ -121,6 +136,8 @@ def route_intent(question: str, *, has_image: bool = False) -> Intent:
                 return Intent("conversational", localized(key, question))
     if OWN_SHIFT_REQUEST.fullmatch(text):
         return Intent("erp_read")
+    if requested_shift(question):
+        return Intent("erp_write", localized("write", question))
     if _INTENT_WORDS.search(normalize_write_verb(text)) and not _READ_QUALIFIER.search(text) and not (
         _OUTPUT.search(text) or _REPORT_OUTPUT.search(text)
     ):

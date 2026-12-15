@@ -7,6 +7,7 @@
   if (window.frappe && frappe.session && frappe.session.user === 'Guest') { return; }
 
   var BASE = (typeof window.HR_AI_BASE === 'string' ? window.HR_AI_BASE : '/ai').replace(/\/+$/, '');
+  var assetVersion = document.currentScript?.src ? new URL(document.currentScript.src).search : '';
   var DEV_EMPLOYEE = typeof window.HR_AI_DEV_EMPLOYEE === 'string' ? window.HR_AI_DEV_EMPLOYEE : '';
   var MAX_IMAGES = 3;
   var MAX_CHARS = 1000;
@@ -99,7 +100,7 @@
   var host = el('div', { id: 'hr-ai-chat-host' });
   var shadow = host.attachShadow({ mode: 'open' });
   shadow.appendChild(el('style', { text: CSS }));
-  var chatUi = import(BASE + '/chat_message.js').then(function (format) {
+  var chatUi = import(BASE + '/chat_message.js' + assetVersion).then(function (format) {
     format.installReplyStyles(shadow);
     return format;
   }).catch(function () { return null; });

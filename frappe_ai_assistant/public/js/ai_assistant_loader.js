@@ -11,6 +11,7 @@
 
   var STATIC = '/assets/frappe_ai_assistant/js/ai_assistant';
   var API = '/api/method/frappe_ai_assistant.api.';
+  var assetVersion = document.currentScript?.src ? new URL(document.currentScript.src).search : '';
   window.HR_AI_BASE = STATIC;
 
   function user() {
@@ -84,7 +85,7 @@
     if (user() === 'Guest' || document.getElementById('ai-assistant-chat-script')) { return; }
     var s = document.createElement('script');
     s.id = 'ai-assistant-chat-script';
-    s.src = STATIC + '/ai_chat.js';
+    s.src = STATIC + '/ai_chat.js' + assetVersion;
     s.async = true;
     s.onerror = function () { console.warn('AI Assistant: could not load ' + s.src); };
     document.head.appendChild(s);
