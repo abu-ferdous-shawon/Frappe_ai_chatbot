@@ -4,7 +4,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from frappe_ai_assistant.engine.core.answer_language import fallback_answer, localize_answer
 from frappe_ai_assistant.engine.core.answer_text import strip_source_references
@@ -91,7 +91,8 @@ def run_agent(question: str, ctx: UserContext,
               guidance: str = "", allowed_tools: frozenset[str] | None = None,
               contextual_tools: frozenset[str] = frozenset(),
               read_retry: "ReadRetry | None" = None,
-              initial_calls: tuple[ToolCall, ...] = ()) -> AgentResult:
+              initial_calls: tuple[ToolCall, ...] = (),
+              format_result: Callable[[dict | list], str] | None = None) -> AgentResult:
     vault = vault if vault is not None else Vault()
     if not get_tool_specs():
         load_all_tools()
@@ -262,6 +263,10 @@ def run_agent(question: str, ctx: UserContext,
                       else localized("read_failed", question))
             messages.append(Message("assistant", text=answer))
             return AgentResult(answer, messages, tool_log, vault, files, pictures)
+        if format_result and initial_results:
+            answer = format_result(initial_results[0]["result"])
+            messages.append(Message("assistant", text=answer))
+            return AgentResult(vault.unmask(answer), messages, tool_log, vault, files, pictures)
 
     _tidy(messages, rejected_at)
     return AgentResult(fallback, messages, tool_log, vault, files, pictures)

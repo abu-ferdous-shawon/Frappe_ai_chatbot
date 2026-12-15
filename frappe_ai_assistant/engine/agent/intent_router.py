@@ -94,6 +94,11 @@ _REPLIES = {
         "কোন তারিখগুলো ব্যবহার করব? YYYY-MM-DD ফরম্যাটে তারিখ দিন।",
         "Kon tarikhgulo use korbo? YYYY-MM-DD format-e tarikh din.",
     ),
+    "team_absence_dates": (
+        "Which day or date range should I check for team absences? You can say today, yesterday, or give dates in YYYY-MM-DD format.",
+        "টিমের অনুপস্থিতি কোন দিনের বা কোন সময়ের জন্য দেখতে চান? আজ, গতকাল, অথবা YYYY-MM-DD ফরম্যাটে তারিখ বলুন।",
+        "Team-er onuposthiti kon din ba kon date range-er jonno dekhbo? Aj, gotokal, ba YYYY-MM-DD format-e tarikh bolun.",
+    ),
 }
 
 

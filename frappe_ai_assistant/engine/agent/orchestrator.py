@@ -7,15 +7,19 @@ from zoneinfo import ZoneInfo
 
 from frappe_ai_assistant.engine.agent.intent_router import OWN_SHIFT_REQUEST, localized, route_intent
 from frappe_ai_assistant.engine.agent.mutation_planner import explain_write_follow_up, plan_mutation
-from frappe_ai_assistant.engine.agent.query_rewriter import rewrite_query
+from frappe_ai_assistant.engine.agent.query_rewriter import english_search_hint, rewrite_query
 from frappe_ai_assistant.engine.agent.retriever import render_context, retrieve, use_read_context
 from frappe_ai_assistant.engine.agent.retry_handler import ReadRetry
+from frappe_ai_assistant.engine.agent.team_queries import (
+    absence_period, format_absences, format_roster, is_date_reply, team_question,
+)
 from frappe_ai_assistant.engine.auth.credentials import current_holder
 from frappe_ai_assistant.engine.auth.security import (
     AccessDenied, ToolInputError, UserContext, is_hr_admin, resolve_attendance_employee,
 )
 from frappe_ai_assistant.engine.config import settings
 from frappe_ai_assistant.engine.core.agent import AgentResult, run_agent as run_tool_loop
+from frappe_ai_assistant.engine.core.language import detect_language
 from frappe_ai_assistant.engine.core.llm.base import ImageData, LLMProvider, Message, ToolCall
 from frappe_ai_assistant.engine.core.masking import Vault
 from frappe_ai_assistant.engine.core.sites import current_site
@@ -189,6 +193,7 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
               guided_update: bool = False) -> AgentResult:
     history = list(history or ())
     vault = vault if vault is not None else Vault()
+    today = datetime.now(_DHAKA).date()
     route = route_intent(question, has_image=bool(images))
     trace = current_trace()
     if trace:
@@ -204,6 +209,31 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
     arguments = {"history": history, "llm": llm, "vault": vault, "images": images}
     if route.kind == "conversational":
         return run_tool_loop(question, ctx, allowed_tools=_POLICY_TOOLS, **arguments)
+    team = team_question(question) if not images else None
+    previous = next((message.text for message in reversed(history) if message.role == "user"), "")
+    if not team and not images and is_date_reply(question) and team_question(previous) == "absence":
+        team = "absence"
+        if trace:
+            trace.follow_up = True
+    if team:
+        if ctx.employee_id is None:
+            return _immediate(question, history, vault, localized("employee_required", question))
+        language = detect_language(previous if is_date_reply(question) else question)
+        if team == "roster":
+            return run_tool_loop(question, ctx, llm=llm, vault=vault,
+                                 initial_calls=(ToolCall("list_my_team", {}),),
+                                 allowed_tools=frozenset({"list_my_team"}),
+                                 format_result=lambda rows: format_roster(rows, language))
+        period = absence_period(question, today)
+        if period is None:
+            return _immediate(question, history, vault, localized("team_absence_dates", question))
+        if trace:
+            trace.date_range = period
+        call = ToolCall("get_employee_records", {"record_type": "attendance", "scope": "team", "status": "Absent",
+                                                "from_date": period[0], "to_date": period[1], "limit": 100})
+        return run_tool_loop(question, ctx, llm=llm, vault=vault, initial_calls=(call,),
+                             allowed_tools=frozenset({call.name}),
+                             format_result=lambda result: format_absences(result, language, period))
     named_call = _named_attendance_call(question, ctx) if not images else None
     if isinstance(named_call, str):
         return _immediate(question, history, vault, named_call)
@@ -239,8 +269,8 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
             pattern.match(text) for pattern in (_OWN_LEAVE, _SHIFT_READ, _COMPANY_LEAVE)
         ):
             return _immediate(question, history, vault, localized("date_required", question))
-    today = datetime.now(_DHAKA).date()
-    rewritten = rewrite_query(vault.mask_typed(question), history, today)
+    masked_question = vault.mask_typed(question)
+    rewritten = rewrite_query(masked_question, history, today)
     if trace:
         trace.date_range, trace.follow_up = rewritten.date_range, bool(rewritten.previous_topic)
     reference = {
@@ -254,7 +284,13 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
     )
     if current_holder() is None:
         return run_tool_loop(question, ctx, guidance=follow_up_guidance, **arguments)
-    context = retrieve(current_site(), get_frappe_client(), ctx, rewritten.search_text)
+    site, client = current_site(), get_frappe_client()
+    context = retrieve(site, client, ctx, rewritten.search_text)
+    if not (context.denied_target or context.schemas or context.reports or images) and detect_language(question) != "other":
+        if hint := english_search_hint(masked_question, llm):
+            translated = retrieve(site, client, ctx, f"{rewritten.search_text}\n{hint}")
+            if not translated.denied_target:
+                context = translated
     if trace:
         trace.retrieval(context)
     if context.denied_target:
@@ -271,7 +307,7 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
         available.discard("run_frappe_report")
     tools = frozenset(available)
     task = {
-        "current_request": vault.mask_typed(question),
+        "current_request": masked_question,
         **reference,
         "user_scope": "signed-in Frappe session",
         "employee_id": None if current_policy().blocked("name", "Employee") else ctx.employee_id,

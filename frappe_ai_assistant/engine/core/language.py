@@ -13,6 +13,7 @@ BANGLISH_WORDS = {
     "thakbe", "niyechi", "nibo", "nite", "niye", "korbo",
     "korte", "lagbe", "pabo", "pai", "jodi", "tahole", "ebong", "sob", "mot", "hishab",
     "beton", "maina", "thikana", "chobi", "tarikh", "er", "chhutir", "thik",
+    "chilo", "chhilo", "kara", "gotokal", "gatokal", "ajke", "aajke", "onuposthit", "onuposthito",
 }
 _BANGLISH_COMMANDS = {"dekhao", "dekhan", "bolen", "janan"}
 _BANGLA_QUERY_WORDS = frozenset({
@@ -24,7 +25,7 @@ HINTS = {
     "bangla": ("Write the entire human-facing reply in natural Bangla script. Translate "
                "DocType names, labels and readable field values, including leave types and statuses. "
                "For example: Casual Leave = নৈমিত্তিক ছুটি, Annual Leave = বার্ষিক ছুটি, "
-               "Approved = অনুমোদিত. Transcribe people's and organizations' display names in Bangla script."),
+               "Approved = অনুমোদিত. Keep exact employee names and IDs in backticks so they match Frappe."),
     "banglish": ("Write the human-facing reply in natural Banglish (Bangla in Latin letters). "
                  "Translate DocType names, labels and readable field values into that style. "
                  "For example: Casual Leave = Noimittik chhuti, Approved = Onumodito. Use Latin letters."),
