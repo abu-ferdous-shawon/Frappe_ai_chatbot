@@ -10,7 +10,7 @@ from frappe_ai_assistant.engine.indexer.util import digest
 from frappe_ai_assistant.engine.knowledge_packs.redactor import SECRET_FIELDS, NeverSendPolicy
 
 INTERNAL = frozenset({
-    "Activity Log", "Access Log", "Comment", "Communication", "Custom Field",
+    "Activity Log", "Access Log", "AI Assistant Chat Turn", "Comment", "Communication", "Custom Field",
     "Custom DocPerm", "Deleted Document", "DocField", "DocPerm", "DocShare",
     "DocType", "DocType Action", "DocType Link", "DocType State", "Error Log",
     "Event Streaming Settings", "File", "Integration Request", "Module Def",

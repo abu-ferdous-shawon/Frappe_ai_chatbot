@@ -28,11 +28,20 @@
   .panel { position:absolute; right:0; bottom:64px; width:380px; height:min(600px, calc(100vh - 110px));
            display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--line);
            border-radius:14px; box-shadow:0 10px 30px rgba(0,0,0,.28); overflow:hidden; }
-  header { display:flex; align-items:center; gap:6px; padding:10px 12px; border-bottom:1px solid var(--line); }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:10px 12px; border-bottom:1px solid var(--line); }
   header h2 { margin:0; font-size:15px; flex:1; }
   header button { border:1px solid var(--line); background:var(--bg); border-radius:8px; padding:3px 9px; cursor:pointer; }
   .msgs { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:8px; }
-  .hint { margin:auto; text-align:center; color:var(--muted); max-width:300px; }
+  .welcome { padding:8px 12px; border-bottom:1px solid var(--line); background:var(--bot); }
+  .welcome-notice { position:absolute; bottom:64px; right:0; width:max-content; max-width:min(280px, 85vw);
+                    padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg);
+                    box-shadow:0 4px 14px rgba(0,0,0,.15); overflow-wrap:anywhere; }
+  .history { flex:1; overflow:auto; padding:12px; }
+  .history button, .older { border:1px solid var(--line); border-radius:8px; background:var(--bg);
+                            padding:7px 9px; cursor:pointer; }
+  .history-entry { display:block; width:100%; margin-bottom:8px; text-align:left; overflow-wrap:anywhere; }
+  .history-entry span { display:block; font-size:.85em; color:var(--muted); }
+  .older { align-self:center; flex-shrink:0; font-size:.9em; }
   .msg { flex-shrink:0; max-width:86%; padding:8px 12px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .msg.user { align-self:flex-end; background:var(--accent); color:var(--accent-text); border-bottom-right-radius:4px; }
   .msg.bot { align-self:flex-start; background:var(--bot); border-bottom-left-radius:4px; }
@@ -69,9 +78,6 @@
     .panel { position:fixed; right:0; left:0; bottom:0; top:0; width:auto; height:auto; border-radius:0; }
     .fab { position:relative; z-index:1; }
   }`;
-
-  var HINT = 'Ask about your leave, attendance, holidays, salary slips, profile or company HR policy, ' +
-             'in English, বাংলা or Banglish. Ask for a report to get an Excel file, or attach an image with 📎.';
 
   function el(tag, props, children) {
     var node = document.createElement(tag);
@@ -114,8 +120,11 @@
   }
 
   var fab = el('button', { class: 'fab', type: 'button', 'aria-label': 'Open HR Assistant', title: 'HR Assistant', text: '💬' });
-  var hint = el('div', { class: 'hint', text: HINT });
-  var msgs = el('div', { class: 'msgs', 'aria-live': 'polite' }, [hint]);
+  var msgs = el('div', { class: 'msgs', 'aria-live': 'polite' });
+  var welcomeSlot = el('div', { class: 'welcome', role: 'status', hidden: '' });
+  var welcomeNotice = el('div', { class: 'welcome-notice', role: 'status', hidden: '' });
+  var historyView = el('div', { class: 'history', 'aria-label': 'Conversation history', hidden: '' });
+  var olderBtn = el('button', { class: 'older', type: 'button', text: 'Load older messages', hidden: '' });
   var thumbs = el('div', { class: 'thumbs', hidden: '' });
   var input = el('textarea', { rows: '1', maxlength: String(MAX_CHARS), 'aria-label': 'Your question',
                                placeholder: 'Type your question… (Enter to send)' });
@@ -123,17 +132,18 @@
   var file = el('input', { type: 'file', accept: 'image/*', multiple: '', hidden: '' });
   var sendBtn = el('button', { class: 'send', type: 'button', text: 'Send' });
   var newBtn = el('button', { type: 'button', text: 'New chat' });
+  var historyBtn = el('button', { type: 'button', text: 'History', 'aria-expanded': 'false' });
   var closeBtn = el('button', { type: 'button', 'aria-label': 'Close', text: '✕' });
   var debugInput = el('input', { type: 'checkbox' });
   var debugToggle = el('label', { class: 'debug-toggle' }, [debugInput, document.createTextNode('Debug')]);
   debugToggle.hidden = !!DEV_EMPLOYEE;
 
+  var composer = el('div', { class: 'composer' }, [attach, file, input, sendBtn]);
   var panel = el('section', { class: 'panel', role: 'dialog', 'aria-label': 'HR Assistant', hidden: '' }, [
-    el('header', {}, [el('h2', { text: 'HR Assistant' }), debugToggle, newBtn, closeBtn]),
-    msgs, thumbs,
-    el('div', { class: 'composer' }, [attach, file, input, sendBtn]),
+    el('header', {}, [el('h2', { text: 'HR Assistant' }), debugToggle, historyBtn, newBtn, closeBtn]),
+    welcomeSlot, msgs, historyView, thumbs, composer,
   ]);
-  var root = el('div', { class: 'root' }, [panel, fab]);
+  var root = el('div', { class: 'root' }, [panel, welcomeNotice, fab]);
   shadow.appendChild(root);
 
   // Frappe has keyboard shortcuts; keep typing inside the widget from reaching them.
@@ -154,9 +164,11 @@
 
   // ---- chat state ----
   var convId = null, busy = false, pending = [], voiceInput = null, chatVersion = 0;
+  var restored = false, sessionExpired = false, olderBefore = null;
   var welcome = chatUi.then(function (format) {
     return format?.createWelcome({
-      messages: msgs, hint: hint, endpoint: BASE + '/chat/welcome', headers: headers, onSessionEnd: sessionEnded,
+      container: welcomeSlot, endpoint: BASE + '/chat/welcome', headers: headers, onSessionEnd: sessionEnded,
+      onWelcome: announceWelcome,
     });
   });
 
@@ -177,16 +189,34 @@
   }
 
   function showWelcome() {
-    welcome.then(function (greeting) { if (!panel.hidden) greeting?.show(); });
+    welcome.then(function (greeting) { if (!sessionExpired) greeting?.show(); });
   }
 
-  function addMsg(kind, content, images) {
-    hint.hidden = true;
+  function announceWelcome(name, loginKey) {
+    if (loginKey) {
+      try {
+        var key = 'frappe-ai-assistant-welcomed-login';
+        if (window.localStorage.getItem(key) === loginKey) return;
+        window.localStorage.setItem(key, loginKey);
+      } catch (error) { /* The greeting still works when browser storage is unavailable. */ }
+    }
+    if (!panel.hidden) return;
+    welcomeNotice.textContent = name ? 'Hi, ' + name + '!' : 'Welcome to your HR Assistant!';
+    welcomeNotice.hidden = false;
+    setTimeout(function () { welcomeNotice.hidden = true; }, 7000);
+  }
+
+  function messageNode(kind, content, images) {
     var div = el('div', { class: 'msg ' + kind });
     (images || []).forEach(function (im) {
       div.appendChild(el('img', { src: im.preview, alt: 'attached image' }));
     });
     div.appendChild(typeof content === 'string' ? document.createTextNode(content) : content);
+    return div;
+  }
+
+  function addMsg(kind, content, images) {
+    var div = messageNode(kind, content, images);
     msgs.appendChild(div);
     scrollDown();
     return div;
@@ -233,9 +263,11 @@
 
   function setBusy(on) {
     busy = on;
-    sendBtn.disabled = on || !!voiceInput?.active; input.disabled = on; attach.disabled = on;
-    voiceInput?.setChatBusy(on);
-    if (!on) { input.focus(); }
+    var locked = on || sessionExpired;
+    sendBtn.disabled = locked || !!voiceInput?.active; input.disabled = locked; attach.disabled = locked;
+    historyBtn.disabled = newBtn.disabled = olderBtn.disabled = locked;
+    voiceInput?.setChatBusy(locked);
+    if (!locked && !panel.hidden && !composer.hidden) { input.focus(); }
   }
 
   function autosize() {
@@ -243,20 +275,137 @@
     input.style.height = Math.min(input.scrollHeight, 110) + 'px';
   }
 
-  function resetChat(greet = true) {
+  function setHistoryView(show) {
+    historyView.hidden = !show;
+    msgs.hidden = composer.hidden = show;
+    thumbs.hidden = show || !pending.length;
+    historyBtn.textContent = show ? 'Back to chat' : 'History';
+    historyBtn.setAttribute('aria-expanded', String(show));
+  }
+
+  function resetChat() {
     chatVersion++;
-    welcome.then(function (greeting) { greeting?.reset(); });
     voiceInput?.cancel();
-    convId = null; pending = []; renderThumbs();
-    msgs.replaceChildren(hint);
-    hint.hidden = false;
-    input.focus();
-    if (greet) showWelcome();
+    convId = olderBefore = null;
+    pending = []; renderThumbs();
+    input.value = ''; autosize();
+    olderBtn.hidden = true;
+    msgs.replaceChildren(olderBtn);
+    setHistoryView(false);
   }
 
   function sessionEnded() {
-    resetChat(false);
+    if (sessionExpired) return;
+    sessionExpired = true;
+    resetChat();
+    welcomeNotice.hidden = true;
+    historyView.replaceChildren();
+    welcome.then(function (greeting) { greeting?.reset(); });
+    setBusy(false);
     addMsg('error', 'Your session has expired. Please refresh the page and sign in again.');
+  }
+
+  async function readHistory(path, params) {
+    var query = new URLSearchParams(params).toString();
+    var res = await fetch(BASE + path + (query ? '?' + query : ''), {
+      credentials: 'same-origin', cache: 'no-store', headers: headers(),
+    });
+    if (res.status === 401 || res.status === 403) sessionEnded();
+    if (!res.ok || sessionExpired) throw new Error('History unavailable');
+    return res.json();
+  }
+
+  function historyMessages(turns, render) {
+    var fragment = document.createDocumentFragment();
+    for (var turn of turns) {
+      if (turn.question) {
+        var question = messageNode('user', turn.question);
+        if (turn.image_count) {
+          question.appendChild(el('div', { class: 'caption', text: 'Images attached: ' + turn.image_count }));
+        }
+        fragment.appendChild(question);
+      }
+      if (turn.answer) fragment.appendChild(messageNode('bot', render ? render(turn.answer) : turn.answer));
+    }
+    return fragment;
+  }
+
+  async function openConversation(id) {
+    var data = await readHistory('/chat/history', { conversation_id: id });
+    var render = await replyRenderer;
+    if (sessionExpired) return;
+    resetChat();
+    convId = id;
+    olderBefore = data.before;
+    olderBtn.hidden = !olderBefore;
+    msgs.appendChild(historyMessages(data.turns, render));
+    scrollDown();
+  }
+
+  async function restoreLatest() {
+    restored = true;
+    setBusy(true);
+    try {
+      var data = await readHistory('/chat/conversations');
+      if (data.conversations.length) await openConversation(data.conversations[0].id);
+    } catch (error) {
+      if (!sessionExpired) {
+        restored = false;
+        addMsg('error', 'Could not load your previous chat. Open History to try again.');
+      }
+    } finally { setBusy(false); }
+  }
+
+  async function loadConversations(before) {
+    setBusy(true);
+    try {
+      var data = await readHistory('/chat/conversations', before ? { before: before } : {});
+      if (!before) historyView.replaceChildren();
+      if (!data.conversations.length && !before) historyView.textContent = 'No saved chats yet.';
+      for (var chat of data.conversations) {
+        var entry = el('button', { class: 'history-entry', type: 'button', text: chat.title || 'Chat' }, [
+          el('span', { text: (chat.updated_at || '').slice(0, 16) }),
+        ]);
+        entry.addEventListener('click', async function (id) {
+          if (busy || sessionExpired) return;
+          setBusy(true);
+          try { await openConversation(id); restored = true; }
+          catch (error) {
+            if (!sessionExpired) historyView.appendChild(el('p', { text: 'Could not open this chat. Try again.' }));
+          } finally { setBusy(false); }
+        }.bind(null, chat.id));
+        historyView.appendChild(entry);
+      }
+      if (data.before) {
+        var more = el('button', { type: 'button', text: 'Load older chats' });
+        more.addEventListener('click', function () {
+          if (!busy) loadConversations(data.before).then(function (loaded) { if (loaded) more.remove(); });
+        });
+        historyView.appendChild(more);
+      }
+      return true;
+    } catch (error) {
+      if (!sessionExpired) historyView.appendChild(el('p', { text: 'Could not load your chats. Try again.' }));
+      return false;
+    } finally { setBusy(false); }
+  }
+
+  async function loadOlderMessages() {
+    if (busy || !olderBefore) return;
+    setBusy(true);
+    try {
+      var data = await readHistory('/chat/history', { conversation_id: convId, before: olderBefore });
+      var render = await replyRenderer;
+      if (sessionExpired) return;
+      var height = msgs.scrollHeight;
+      var position = msgs.scrollTop;
+      msgs.insertBefore(historyMessages(data.turns, render), olderBtn.nextSibling);
+      olderBefore = data.before;
+      olderBtn.hidden = !olderBefore;
+      msgs.scrollTop = position + msgs.scrollHeight - height;
+    } catch (error) {
+      if (!sessionExpired) addMsg('error', 'Could not load older messages. Try again.');
+    } finally { setBusy(false); }
   }
 
   // ---- images: shrink in the browser, keep until sent ----
@@ -305,7 +454,7 @@
   async function send() {
     var text = input.value.trim();
     if (!text && pending.length) { text = 'Please look at the attached image.'; }
-    if (!text || busy || voiceInput?.active) { return; }
+    if (!text || busy || sessionExpired || voiceInput?.active) { return; }
 
     var sending = pending;
     var debug = debugInput.checked && !debugToggle.hidden;
@@ -339,6 +488,7 @@
 
       if (res.ok) {
         convId = data.conversation_id;
+        restored = true;
         if (formUi) {
           setBusy(false);
           openCreateRecord(formUi, data.form);
@@ -396,12 +546,26 @@
   function toggle(open) {
     panel.hidden = !open;
     fab.setAttribute('aria-label', open ? 'Close HR Assistant' : 'Open HR Assistant');
-    if (open) { input.focus(); showWelcome(); }
+    if (open && !sessionExpired) {
+      welcomeNotice.hidden = true;
+      showWelcome();
+      if (!restored && !busy) restoreLatest();
+      else if (!composer.hidden) input.focus();
+    }
     else { voiceInput?.cancel(); }
   }
   fab.addEventListener('click', function () { toggle(panel.hidden); });
   closeBtn.addEventListener('click', function () { toggle(false); });
-  newBtn.addEventListener('click', function () { resetChat(); });
+  newBtn.addEventListener('click', function () { restored = true; resetChat(); input.focus(); });
+  historyBtn.addEventListener('click', function () {
+    var show = historyView.hidden;
+    setHistoryView(show);
+    if (show) {
+      historyView.textContent = 'Loading your chats…';
+      loadConversations();
+    } else { input.focus(); }
+  });
+  olderBtn.addEventListener('click', loadOlderMessages);
   sendBtn.addEventListener('click', send);
   attach.addEventListener('click', function () { file.click(); });
   file.addEventListener('change', function (e) { addImages(Array.prototype.slice.call(e.target.files)); e.target.value = ''; });
@@ -417,6 +581,9 @@
   });
 
   document.body.appendChild(host);
+  showWelcome();
+  window.addEventListener('pagehide', function () { host.hidden = true; });
+  window.addEventListener('pageshow', function (event) { if (event.persisted) window.location.reload(); });
 
   async function initVoiceInput() {
     try {
@@ -425,10 +592,10 @@
       var speech = await import(BASE + '/voice_input.js');
       voiceInput = speech.mountVoiceInput({
         styleRoot: shadow, before: sendBtn, input: input, endpoint: BASE + '/stt', headers: headers,
-        onActiveChange: function (active) { sendBtn.disabled = busy || active; },
+        onActiveChange: function (active) { sendBtn.disabled = sessionExpired || busy || active; },
         onError: function (message) { addMsg('error', message); },
       });
-      voiceInput.setChatBusy(busy);
+      voiceInput.setChatBusy(busy || sessionExpired);
     } catch (error) { /* Typing is available when speech setup fails. */ }
   }
   initVoiceInput();

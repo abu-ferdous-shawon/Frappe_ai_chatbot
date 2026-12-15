@@ -45,7 +45,7 @@ export function installReplyStyles(root) {
   root.appendChild(style);
 }
 
-export function createWelcome({ messages, hint, endpoint, headers, onSessionEnd }) {
+export function createWelcome({ container, endpoint, headers, onSessionEnd, onWelcome }) {
   let request = null;
 
   async function show() {
@@ -54,7 +54,7 @@ export function createWelcome({ messages, hint, endpoint, headers, onSessionEnd 
     request = current;
     try {
       const response = await fetch(endpoint, {
-        credentials: 'same-origin', headers: headers(), signal: current.signal,
+        credentials: 'same-origin', cache: 'no-store', headers: headers(), signal: current.signal,
       });
       if (request !== current) return;
       if (!response.ok) {
@@ -65,15 +65,16 @@ export function createWelcome({ messages, hint, endpoint, headers, onSessionEnd 
       const data = await response.json();
       if (request !== current) return;
       const greeting = document.createElement('div');
-      greeting.className = 'msg bot chat-welcome';
+      greeting.className = 'chat-welcome';
       const name = typeof data.display_name === 'string' ? data.display_name.trim() : '';
       const title = document.createElement('strong');
       title.textContent = name ? 'Hi, ' + name + '!' : 'Welcome!';
       const intro = document.createElement('p');
       intro.textContent = 'I’m your HR assistant. How can I help you today?';
       greeting.append(title, intro);
-      hint.hidden = true;
-      messages.prepend(greeting);
+      container.replaceChildren(greeting);
+      container.hidden = false;
+      onWelcome(name, data.login_key);
     } catch {
       if (request === current) request = null;
     }
@@ -82,6 +83,8 @@ export function createWelcome({ messages, hint, endpoint, headers, onSessionEnd 
   function reset() {
     request?.abort();
     request = null;
+    container.replaceChildren();
+    container.hidden = true;
   }
 
   return { show, reset };

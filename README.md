@@ -40,6 +40,11 @@ If the app lives in a subfolder of a repository, point `bench get-app` at a repo
 Make sure the background workers are running (`bench start` in development, supervisor in production);
 index builds use the `long` queue.
 
+On an existing site, run `bench --site your.site migrate` after updating to create the chat history table.
+Desk shows a welcome message at sign-in. Open the assistant to resume the latest chat or select **History**
+to open earlier chats. The transcript stores conversation text, uploaded image counts, and generated
+report names for the account that sent them. Full transcripts are available for chats saved after the update.
+
 ## What runs where
 
 | Piece | Location |
@@ -49,7 +54,8 @@ index builds use the `long` queue.
 | Settings | DocType **AI Assistant Settings** |
 | Engine (agent, retrieval, tools, masking, mutations) | `engine/` |
 | Frappe access layer | `engine/frappe_client/client.py` (in-process, permission checked) |
-| Conversation, pending confirmations, exports | Redis cache (all workers share them) |
+| Chat history | Site database, available to the signed-in account that owns the conversation |
+| Guided forms, pending confirmations, exports | Redis cache (all workers share it) |
 | Index, policies, report files | `sites/<site>/private/ai_assistant/` |
 | Audit log | `logs/ai_assistant_audit.log` |
 

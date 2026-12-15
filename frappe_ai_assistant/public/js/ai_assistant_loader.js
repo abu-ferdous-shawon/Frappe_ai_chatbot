@@ -22,6 +22,8 @@
   function route(path, method) {
     var m;
     if (path === '/chat/welcome') { return API + 'welcome'; }
+    if (path === '/chat/conversations') { return API + 'conversations'; }
+    if (path === '/chat/history') { return API + 'conversation_history'; }
     if (path === '/chat/confirm') { return API + 'confirm'; }
     if (path === '/chat') { return API + 'chat'; }
     if (/^\/chat\/(record|create)-form\/choices$/.test(path)) { return API + 'record_form_choices'; }

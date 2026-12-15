@@ -1,0 +1,29 @@
+{
+ "autoname": "autoincrement",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["chat_user", "conversation_id", "question", "answer", "image_count"],
+ "fields": [
+  {
+   "fieldname": "chat_user",
+   "fieldtype": "Link",
+   "label": "Chat user",
+   "options": "User",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "conversation_id",
+   "fieldtype": "Data",
+   "label": "Conversation ID",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {"fieldname": "question", "fieldtype": "Long Text", "label": "Question"},
+  {"fieldname": "answer", "fieldtype": "Long Text", "label": "Answer"},
+  {"fieldname": "image_count", "fieldtype": "Int", "label": "Images attached"}
+ ],
+ "module": "Frappe AI Assistant",
+ "name": "AI Assistant Chat Turn",
+ "permissions": []
+}

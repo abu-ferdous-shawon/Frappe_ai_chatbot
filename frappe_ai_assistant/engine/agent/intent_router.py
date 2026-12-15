@@ -14,6 +14,14 @@ _READ_QUALIFIER = re.compile(
 _OUTPUT = re.compile(r"\b(?:create|make|generate)\s+(?:(?:me|a|an|my|the|an? excel|a csv)\s+)*(?:report|csv|excel|spreadsheet|file)\b", re.I)
 _REPORT_OUTPUT = re.compile(r"^(?:please\s+)?(?:create|make|export|generate)\b.*\b(?:csv|excel|spreadsheet|report|file)\s*[.!]?$", re.I)
 _POLICY = re.compile(r"\b(?:policy|policies|handbook|entitlement|procedure|rules)\b|নীতিমালা|নীতি", re.I)
+_SHIFT_REQUEST = r"shift (?:change )?requests?"
+OWN_SHIFT_REQUEST = re.compile(
+    rf"(?:(?:(?:please )?(?:show(?: me)?|list|get|check) my |my )?{_SHIFT_REQUEST}(?: status)?"
+    rf"|(?:is|was|has) my {_SHIFT_REQUEST} (?:been )?(?:approved|rejected)"
+    rf"|amar {_SHIFT_REQUEST}(?: (?:approv(?:e|ed)|reject(?:ed)?) "
+    r"(?:hoise|hoiche|hoiseche|hoyese|hoyeche|hoyse|holo)(?: ki)?)?"
+    r"|আমার শিফট (?:পরিবর্তনের )?আবেদন(?: (?:অনুমোদন|প্রত্যাখ্যান) (?:হয়েছে|হয়েছে|হলো)(?: কি)?)?)"
+)
 _SHORTCUTS = {
     "hello": {"hi", "hello", "hey", "good morning", "good afternoon", "good evening", "হ্যালো", "নমস্কার", "আসসালামু আলাইকুম", "assalamu alaikum"},
     "thanks": {"thanks", "thank you", "thanks a lot", "ধন্যবাদ", "dhonnobad"},
@@ -41,6 +49,11 @@ _REPLIES = {
         "You can only view or download attendance for yourself and your direct reports.",
         "আপনি শুধু নিজের এবং আপনার সরাসরি অধীনস্থ কর্মীদের হাজিরা দেখতে বা ডাউনলোড করতে পারবেন।",
         "Apni shudhu nijer ar apnar direct report-der hajira dekhte ba download korte parben.",
+    ),
+    "employee_required": (
+        "Your Frappe login needs a linked active Employee record for this lookup.",
+        "এই তথ্য দেখতে আপনার ফ্রাপে অ্যাকাউন্টের সঙ্গে একটি সক্রিয় কর্মী রেকর্ড যুক্ত থাকতে হবে।",
+        "Ei tottho dekhte apnar Frappe login-er shathe ekta active Employee record link kora thakte hobe.",
     ),
     "retry": (
         "I couldn’t complete that query. Please check the record ID, report filters, or date range and try again.",
@@ -101,11 +114,13 @@ def localized(key: str, question: str) -> str:
 
 
 def route_intent(question: str, *, has_image: bool = False) -> Intent:
-    text = " ".join(question.casefold().strip(" !?.").split())
+    text = " ".join(question.casefold().strip(" !?.।").split())
     if not has_image:
         for key, phrases in _SHORTCUTS.items():
             if text in phrases:
                 return Intent("conversational", localized(key, question))
+    if OWN_SHIFT_REQUEST.fullmatch(text):
+        return Intent("erp_read")
     if _INTENT_WORDS.search(normalize_write_verb(text)) and not _READ_QUALIFIER.search(text) and not (
         _OUTPUT.search(text) or _REPORT_OUTPUT.search(text)
     ):

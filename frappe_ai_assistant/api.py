@@ -5,6 +5,7 @@ the engine then reads and writes only through Frappe's permission-checked APIs.
 """
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import re
@@ -16,7 +17,7 @@ import frappe.utils
 from frappe import _
 from pydantic import ValidationError
 
-from frappe_ai_assistant import runtime
+from frappe_ai_assistant import chat_history, runtime
 from frappe_ai_assistant.engine.agent.orchestrator import run_agent
 from frappe_ai_assistant.engine.auth.credentials import Credentials
 from frappe_ai_assistant.engine.auth.security import AccessDenied, UserContext, has_role, resolve_context
@@ -120,6 +121,21 @@ def _signed_in_history(messages: list[Message]) -> list[Message]:
             for m in messages if m.role == "user"][-runtime.KEEP_USER_TURNS:]
 
 
+def _check_conversation_id(conversation_id: str) -> None:
+    if not _CONVERSATION_ID.fullmatch(conversation_id):
+        _fail(422, _("Invalid conversation."))
+
+
+def _remember_reply(response: dict, question: str, image_count: int = 0) -> dict:
+    lines = [response["answer"]]
+    lines.extend(_("Report generated: {0}").format(file["name"]) for file in response.get("files", ()))
+    if response.get("pictures"):
+        lines.append(_("The assistant displayed an image."))
+    chat_history.append(response["conversation_id"], "\n\n".join(filter(None, lines)),
+                        question=question, image_count=image_count)
+    return response
+
+
 def _card(card: dict) -> dict:
     return {**card, "changes": [dict(c) for c in card["changes"]]}
 
@@ -156,8 +172,26 @@ _PROPOSAL_REPLIES = {"reviewed", "i reviewed it", "confirm", "yes confirm", "yes
 @frappe.whitelist(methods=["GET"])
 def welcome():
     _guard()
-    ctx = _context()
-    return {"display_name": ctx.display_name or frappe.utils.get_fullname(ctx.user_id)}
+    try:
+        name = _context().display_name
+    except AccessDenied:
+        name = ""
+    sid = getattr(frappe.session, "sid", "")
+    login_key = hashlib.sha256(f"ai-assistant-welcome:{sid}".encode()).hexdigest() if sid else None
+    return {"display_name": name or frappe.utils.get_fullname(frappe.session.user), "login_key": login_key}
+
+
+@frappe.whitelist(methods=["GET"])
+def conversations(before: int | None = None):
+    _guard()
+    return chat_history.conversations(before)
+
+
+@frappe.whitelist(methods=["GET"])
+def conversation_history(conversation_id: str, before: int | None = None):
+    _guard()
+    _check_conversation_id(conversation_id)
+    return chat_history.turns(conversation_id, before)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -167,8 +201,8 @@ def chat(message: str, conversation_id: str | None = None, images=None, debug=0,
     message = (message or "").strip()
     if not message or len(message) > MAX_MESSAGE_CHARS:
         _fail(422, _("Write a message of up to {0} characters.").format(MAX_MESSAGE_CHARS))
-    if conversation_id and not _CONVERSATION_ID.fullmatch(str(conversation_id)):
-        _fail(422, _("Invalid conversation."))
+    if conversation_id:
+        _check_conversation_id(conversation_id)
     try:
         ctx = _context()
     except AccessDenied as exc:
@@ -180,16 +214,17 @@ def chat(message: str, conversation_id: str | None = None, images=None, debug=0,
     guided_create, guided_forms = _bool(guided_create), _bool(guided_forms)
 
     saved = runtime.load_conversation(ctx.user_id, cid)
-    history, saved_form = (list(saved[0]), saved[1]) if saved else ([], None)
+    saved_form = saved[1] if saved else None
 
     if (saved_form and (guided_forms or guided_create) and not decoded
             and record_form.is_form_follow_up(message)):
         trace.intent = "record_form"
         trace.matched_doctypes = [saved_form.doctype]
         latency = _audit_chat(ctx, cid, message, 0, "ok", started, trace)
-        return {"answer": _("Continue filling in the {0} form.").format(saved_form.doctype),
-                "conversation_id": cid, "form": saved_form.model_dump(mode="json"),
-                "files": [], "pictures": [], "debug": _debug(_bool(debug), ctx, cid, trace, latency)}
+        return _remember_reply({"answer": _("Continue filling in the {0} form.").format(saved_form.doctype),
+                                "conversation_id": cid, "form": saved_form.model_dump(mode="json"),
+                                "files": [], "pictures": [],
+                                "debug": _debug(_bool(debug), ctx, cid, trace, latency)}, message)
 
     reply = " ".join(message.casefold().strip().rstrip(".!").replace(",", " ").split())
     if conversation_id and not decoded and reply in _PROPOSAL_REPLIES:
@@ -198,12 +233,14 @@ def chat(message: str, conversation_id: str | None = None, images=None, debug=0,
             trace.intent = "confirmation"
             trace.matched_doctypes = [pending["doctype"]]
             latency = _audit_chat(ctx, cid, message, 0, "ok", started, trace)
-            return {"answer": _("Click Confirm {0} below to apply the change or Discard to dismiss it.")
-                    .format(pending["operation"]),
-                    "conversation_id": cid, "confirmation": _card(pending), "files": [], "pictures": [],
-                    "debug": _debug(_bool(debug), ctx, cid, trace, latency)}
+            return _remember_reply({"answer": _("Click Confirm {0} below to apply the change or Discard to dismiss it.")
+                                    .format(pending["operation"]), "conversation_id": cid,
+                                    "confirmation": _card(pending), "files": [], "pictures": [],
+                                    "debug": _debug(_bool(debug), ctx, cid, trace, latency)}, message)
 
-    history = _signed_in_history(history)
+    history = chat_history.recent_questions(cid, runtime.KEEP_USER_TURNS) if conversation_id else []
+    if not history and saved:
+        history = _signed_in_history(saved[0])
     options = {}
     if guided_create or guided_forms:
         options["guided_create"] = True
@@ -244,7 +281,7 @@ def chat(message: str, conversation_id: str | None = None, images=None, debug=0,
         response["form"] = result.record_form.model_dump(mode="json")
     if dbg := _debug(_bool(debug), ctx, cid, trace, latency):
         response["debug"] = dbg
-    return response
+    return _remember_reply(response, message, len(decoded))
 
 
 # ---------- guided forms and confirmations ----------
@@ -302,6 +339,8 @@ def propose_record(doctype: str, payload, operation: str = "create", name: str |
                    modified: str | None = None, conversation_id: str | None = None):
     ctx = _writes_guard()
     _limit("chat", ctx)
+    if conversation_id:
+        _check_conversation_id(conversation_id)
     cid = conversation_id or uuid.uuid4().hex
     payload = json.loads(payload) if isinstance(payload, str) else (payload or {})
     try:
@@ -318,12 +357,14 @@ def propose_record(doctype: str, payload, operation: str = "create", name: str |
         _failure(exc)
     audit.record("mutation", decision="propose", state="pending", site=current_site().name,
                  user=ctx.user_id, conversation=cid, operation=card["operation"], doctype=card["doctype"])
+    chat_history.append(cid, _("Prepared a change to {0} for review.").format(card["doctype"]))
     return {"conversation_id": cid, "confirmation": card}
 
 
 @frappe.whitelist(methods=["POST"])
 def confirm(token: str, conversation_id: str, decision: str):
     ctx = _writes_guard()
+    _check_conversation_id(conversation_id)
     if decision not in ("confirm", "discard"):
         _fail(422, _("Unknown decision."))
     _limit("chat", ctx)
@@ -337,6 +378,7 @@ def confirm(token: str, conversation_id: str, decision: str):
         _fail(exc.status, str(exc))
     audit.record("mutation", **event, state=result["state"],
                  operation=result["operation"], doctype=result["doctype"])
+    chat_history.append(conversation_id, result["answer"])
     return result
 
 

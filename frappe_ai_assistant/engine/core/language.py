@@ -7,9 +7,10 @@ Language = Literal["bangla", "banglish", "other"]
 # Common Banglish (Bangla in English letters) words. Add words your colleagues use.
 BANGLISH_WORDS = {
     "amar", "ami", "tomar", "apnar", "apni", "koto", "kotha", "kon", "kobe", "kemon",
-    "keno", "ki", "ache", "achhe", "nai", "nei", "baki", "din", "dekhao", "dekhan",
+    "keno", "ke", "ki", "ache", "achhe", "nai", "nei", "baki", "din", "dekhao", "dekhan",
     "dao", "den", "bolo", "bolen", "chai", "chuti", "chhuti", "jonno", "theke",
-    "porjonto", "hobe", "hoy", "thakbe", "niyechi", "nibo", "nite", "niye", "korbo",
+    "porjonto", "hobe", "hoy", "hoise", "hoiche", "hoiseche", "hoyese", "hoyeche", "hoyse", "holo",
+    "thakbe", "niyechi", "nibo", "nite", "niye", "korbo",
     "korte", "lagbe", "pabo", "pai", "jodi", "tahole", "ebong", "sob", "mot", "hishab",
     "beton", "maina", "thikana", "chobi", "tarikh", "er", "chhutir", "thik",
 }

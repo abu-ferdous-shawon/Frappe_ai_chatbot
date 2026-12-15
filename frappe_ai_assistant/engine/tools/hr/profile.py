@@ -1,5 +1,6 @@
 from frappe_ai_assistant.engine.frappe_client.client import FrappeError, get_frappe_client
-from frappe_ai_assistant.engine.auth.security import AccessDenied, UserContext
+from frappe_ai_assistant.engine.auth.security import AccessDenied, UserContext, require_employee
+from frappe_ai_assistant.engine.registry import get_profile
 from frappe_ai_assistant.engine.tools.registry import tool
 
 # Technical fields nobody needs in a chat. Add a field name here to hide it
@@ -80,3 +81,28 @@ def get_my_profile(ctx: UserContext) -> dict:
         else:
             details[field_name] = value.strip() if isinstance(value, str) else value
     return {"details": details, "no_information_on_record": missing}
+
+
+@tool(
+    name="get_my_reporting_manager",
+    requires_employee=True,
+    description="Read the reporting manager linked on your own Employee record.",
+    allow=("*",),
+)
+def get_my_reporting_manager(ctx: UserContext) -> dict:
+    employee = require_employee(ctx)
+    cfg = get_profile().employee
+    client = get_frappe_client()
+    rows = client.get_list(cfg.doctype, [cfg.reports_to_field], filters={"name": employee}, limit=1)
+    if not rows or cfg.reports_to_field not in rows[0]:
+        raise AccessDenied("Your Reports To field is unavailable to this login.")
+    manager = rows[0][cfg.reports_to_field]
+    if not manager:
+        return {"outcome": "no_manager"}
+    try:
+        details = client.get_doc(cfg.doctype, manager, fields=[cfg.name_field])
+    except FrappeError as exc:
+        if exc.status_code not in (403, 404) and exc.error_type != "PermissionError":
+            raise
+        details = {}
+    return {"outcome": "manager", "manager_id": manager, "manager_name": details.get(cfg.name_field)}

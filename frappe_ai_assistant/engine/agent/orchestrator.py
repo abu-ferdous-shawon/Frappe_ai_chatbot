@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from frappe_ai_assistant.engine.agent.intent_router import localized, route_intent
+from frappe_ai_assistant.engine.agent.intent_router import OWN_SHIFT_REQUEST, localized, route_intent
 from frappe_ai_assistant.engine.agent.mutation_planner import explain_write_follow_up, plan_mutation
 from frappe_ai_assistant.engine.agent.query_rewriter import rewrite_query
 from frappe_ai_assistant.engine.agent.retriever import render_context, retrieve, use_read_context
@@ -68,6 +68,11 @@ _OWN_LEAVE = re.compile(
     r"^(?:please )?(?:show|list) my (?:(approved|open|rejected|cancelled) )?leave applications?\b"
 )
 _SHIFT_READ = re.compile(r"^(?:please )?(?:show|list) my shift requests?\b.*\bshift assigned to me\b")
+_OWN_REPORTING_MANAGER = re.compile(
+    r"(?:(?:who (?:is|will be) |who's |(?:please )?(?:tell|show) me )?my (?:reporting |line )?manager"
+    r"|who do i report to|amar (?:reporting |line )?manager ke|আমি কার কাছে রিপোর্ট করি"
+    r"|আমার (?:রিপোর্টিং |লাইন )?ম্যানেজার কে)"
+)
 _COMPANY_LEAVE = re.compile(
     r"^(?:please )?(?:show|list) approved leave\b.*\bacross the company\b.*\bby (?:leave )?type\b"
 )
@@ -91,6 +96,10 @@ def _hr_calls(question: str) -> tuple[ToolCall, ...]:
         return (ToolCall("show_image", {"source": "employee_photo"}),)
     if _OWN_LEAVE_BALANCE.fullmatch(text):
         return (ToolCall("get_my_leave_balance", {}),)
+    if OWN_SHIFT_REQUEST.fullmatch(text):
+        return (ToolCall("get_employee_records", {"record_type": "shift_request", "scope": "self"}),)
+    if _OWN_REPORTING_MANAGER.fullmatch(text):
+        return (ToolCall("get_my_reporting_manager", {}),)
     if match := _NEXT_PUBLIC_HOLIDAYS.fullmatch(text):
         count = 5 if match[1] == "five" else int(match[1])
         return (ToolCall("get_holidays", {"upcoming_count": count, "include_weekly_off": False}),)
@@ -200,6 +209,9 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
         return _immediate(question, history, vault, named_call)
     calls = ((named_call,) if named_call else _hr_calls(question)) if not images else ()
     if calls:
+        if ctx.employee_id is None and (calls[0].name == "get_my_reporting_manager"
+                                        or calls[0].args.get("record_type") == "shift_request"):
+            return _immediate(question, history, vault, localized("employee_required", question))
         if trace and "from_date" in calls[0].args:
             trace.date_range = (calls[0].args["from_date"], calls[0].args["to_date"])
         return run_tool_loop(
@@ -213,6 +225,11 @@ def run_agent(question: str, ctx: UserContext, history: list[Message] | None = N
                 "For attendance requests, show each returned date range and its reason. "
                 "For a leave balance, use the returned remaining figure for the requested leave type. "
                 "If that type has no returned allocation, say so without reporting zero or another type's balance. "
+                "For shift requests, give the status and dates of the returned requests. If several match, "
+                "do not assume which request the user meant. If none were returned, say no matching "
+                "requests were visible for their linked employee. Do not infer an approval or rejection. "
+                "For the reporting manager, use the returned manager name. If only the ID is available, "
+                "give it and explain that the name could not be read. If the Reports To field is empty, say so. "
                 "If listing upcoming public holidays, list the returned dates and do not include weekly offs."
             ),
         )
