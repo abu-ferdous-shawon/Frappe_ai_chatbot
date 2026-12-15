@@ -8,7 +8,7 @@ from frappe_ai_assistant.engine.indexer.alias_resolver import resembles_word
 _INTENT_WORDS = re.compile(r"\b(apply (?:for )?(?:leave|pto)|take action|create|add|insert|update|edit|change|set|submit|cancel|delete|remove|approve|reject|amend|make)\b", re.I)
 _READ_QUALIFIER = re.compile(
     r"^(?:please\s+)?(?:(?:can|could|would) (?:you|u)\s+)?(?:"
-    r"(?:how|where|when|what|who|why|is|are|list|show|find|which|count|explain|summarize|check|tell)\b)",
+    r"(?:how|where|when|what|who|why|is|are|list|show|find|which|count|explain|summarize|check|tell|run|execute)\b)",
     re.I,
 )
 _OUTPUT = re.compile(r"\b(?:create|make|generate)\s+(?:(?:me|a|an|my|the|an? excel|a csv)\s+)*(?:report|csv|excel|spreadsheet|file)\b", re.I)

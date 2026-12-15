@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from frappe_ai_assistant.engine.agent.retriever import ReadContext, require_read_context, schema_view
 from frappe_ai_assistant.engine.auth.security import (
-    AccessDenied, ToolInputError, UserContext, attendance_filters, is_hr_admin, require_access,
+    AccessDenied, ToolInputError, UserContext, attendance_filters, has_role, is_hr_admin, require_access,
 )
 from frappe_ai_assistant.engine.core.masking import is_confidential
 from frappe_ai_assistant.engine.frappe_client.client import ORDER_FIELD
@@ -199,7 +199,8 @@ def run_frappe_report(ctx: UserContext, args: Report) -> dict:
     if report is None:
         raise ToolInputError("Choose a report exactly as shown in the verified reports.")
     if report.get("ref_doctype") == "Attendance" and not is_hr_admin(ctx):
-        raise AccessDenied("This Frappe report cannot be restricted to you and your direct reports.")
+        if args.report_name != "Monthly Attendance Sheet" or not has_role(ctx, ("HR Executive",)):
+            raise AccessDenied("This Frappe report cannot be restricted to you and your direct reports.")
     fields = {field["fieldname"]: field for field in report["filters"]}
     if any(key not in fields or current_policy().blocked(key) for key in args.filters):
         raise ToolInputError("Use only the available report filters.")
@@ -207,10 +208,17 @@ def run_frappe_report(ctx: UserContext, args: Report) -> dict:
     if any(field["reqd"] and (field["fieldname"] not in filters or filters[field["fieldname"]] in (None, ""))
            for field in fields.values()):
         raise ToolInputError("Fill in the required report filters shown in the report definition.")
-    output = context.client.call_method("frappe.desk.query_report.run", {
+    params = {
         "report_name": args.report_name, "filters": json.dumps(filters),
         "ignore_prepared_report": 1, "are_default_filters": 0,
-    })
+    }
+    if report.get("filter_source") == "JavaScript":
+        params["js_filters"] = json.dumps([
+            {key: field[key] for key in ("fieldname", "fieldtype", "options")}
+            for name, field in fields.items()
+            if field["fieldtype"] == "Link" and name in filters and filters[name] not in (None, "")
+        ])
+    output = context.client.call_method("frappe.desk.query_report.run", params)
     if not isinstance(output, dict) or not isinstance(output.get("result"), list):
         raise ToolInputError("Frappe did not return a readable report result.")
     rows = output["result"]
