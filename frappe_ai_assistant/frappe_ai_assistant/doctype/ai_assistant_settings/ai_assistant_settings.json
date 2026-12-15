@@ -165,7 +165,7 @@
    "label": "Policy document language",
    "fieldtype": "Data",
    "default": "English",
-   "description": "Put policy PDF/DOCX/TXT files in <site>/private/ai_assistant/policies."
+   "description": "Use HR Policy Documents to upload the policy files that chat searches on this site."
   },
   {
    "fieldname": "hr_admin_employees",

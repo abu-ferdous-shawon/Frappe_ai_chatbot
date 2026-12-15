@@ -32,8 +32,9 @@ If the app lives in a subfolder of a repository, point `bench get-app` at a repo
 3. Click **Index > Build / refresh index**. This reads DocType and report *metadata* (never record data)
    as Administrator in a background job and builds the search index. Refresh is scheduled daily or weekly,
    or after you install another app.
-4. Optional policy answers: copy PDF/DOCX/TXT policy files to
-   `sites/your.site/private/ai_assistant/policies/`.
+4. For policy answers, a System Manager can open **HR Policy Documents** in **AI Assistant Settings**
+   and upload a PDF, DOCX, TXT, or Markdown file. The assistant searches these documents on this site
+   and picks up changes on the next policy search. The site stores the files in `private/ai_assistant/policies/`.
 5. Reload Desk. The chat button appears bottom-right for every signed-in user.
 
 Make sure the background workers are running (`bench start` in development, supervisor in production);

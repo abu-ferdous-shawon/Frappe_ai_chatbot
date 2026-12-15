@@ -2,6 +2,7 @@ from pathlib import Path
 
 from frappe_ai_assistant.engine.config import settings
 from frappe_ai_assistant.engine.core.policy_index import PolicyIndex
+from frappe_ai_assistant.engine.core.sites import current_site
 from frappe_ai_assistant.engine.auth.security import ToolInputError, UserContext
 from frappe_ai_assistant.engine.tools.registry import tool
 
@@ -9,14 +10,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _indexes: dict[str, PolicyIndex] = {}
 
 
+def policy_folders() -> tuple[Path, ...]:
+    directory = Path(settings.policy_dir).resolve()
+    legacy = PROJECT_ROOT / current_site().name / "private" / "ai_assistant" / "policies"
+    return (directory, legacy) if directory != legacy else (directory,)
+
+
 def get_index() -> PolicyIndex:
     """One policy index per site: documents live in <site>/private/ai_assistant/policies."""
-    from frappe_ai_assistant.engine.core.sites import current_site
     name = current_site().name
     if name not in _indexes:
-        directory = PROJECT_ROOT / settings.policy_dir
-        directory.mkdir(parents=True, exist_ok=True)
-        _indexes[name] = PolicyIndex(directory)
+        _indexes[name] = PolicyIndex(*policy_folders())
     return _indexes[name]
 
 

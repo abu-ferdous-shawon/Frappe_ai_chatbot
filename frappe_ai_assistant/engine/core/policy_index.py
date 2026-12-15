@@ -116,29 +116,36 @@ class Chunk:
 
 
 class PolicyIndex:
-    """Keyword search (BM25) over the files in one folder. Rebuilds itself when files change."""
+    """Keyword search (BM25) over a site's policy files. Rebuilds when files change."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, *additional_folders: Path):
         self.folder = Path(folder)
+        self.additional_folders = additional_folders
         self._signature = None
         self._chunks: list[Chunk] = []
         self._df: Counter = Counter()
         self._avg_len = 1.0
 
     def _files(self) -> list[Path]:
-        if not self.folder.is_dir():
-            return []
-        return sorted(p for p in self.folder.rglob("*")
-                      if p.is_file() and p.suffix.lower() in SUPPORTED
-                      and not p.name.startswith((".", "~$")))
+        files = {}
+        for folder in (self.folder, *self.additional_folders):
+            for path in sorted(folder.rglob("*")):
+                if path.is_file() and path.suffix.lower() in SUPPORTED and not path.name.startswith((".", "~$")):
+                    files.setdefault(path.relative_to(folder), path)
+        return list(files.values())
 
     def refresh(self) -> None:
-        files = self._files()
-        signature = tuple((str(p), p.stat().st_mtime_ns) for p in files)
+        versions = {}
+        for path in self._files():
+            try:
+                versions[path] = path.stat().st_mtime_ns
+            except FileNotFoundError:
+                continue
+        signature = tuple(versions.items())
         if signature == self._signature:
             return
         chunks: list[Chunk] = []
-        for path in files:
+        for path in versions:
             try:
                 text = read_text(path)
             except Exception as exc:
